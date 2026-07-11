@@ -25987,7 +25987,64 @@ document.addEventListener('DOMContentLoaded', function(){
       }).join('') || '<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--muted)">لا توجد بيانات في ' + summary.year + '</td></tr>';
     }
     renderSummaryChart(summary);
+    protectSummaryChart(summary);
     return true;
+  }
+  function protectSummaryChart(summary){
+    var chart = document.getElementById('finance-chart');
+    if (!chart || typeof MutationObserver !== 'function') return;
+    var title = document.getElementById('finance-chart-title');
+    var sum = document.getElementById('finance-chart-summary');
+    var snapshot = {
+      key: [summary && summary.year || '', summary && summary.sourceSavedAt || '', summary && summary.generatedAt || ''].join('|'),
+      chartHtml: chart.innerHTML,
+      summaryHtml: sum ? sum.innerHTML : '',
+      titleText: title ? title.textContent : ''
+    };
+    chart.setAttribute('data-kp-dashboard-summary-chart', snapshot.key);
+    if (sum) sum.setAttribute('data-kp-dashboard-summary-chart', snapshot.key);
+    if (title) title.setAttribute('data-kp-dashboard-summary-chart', snapshot.key);
+    if (window.__kpDashboardSummaryChartObserver) {
+      try { window.__kpDashboardSummaryChartObserver.disconnect(); } catch(_e) {}
+    }
+    if (window.__kpDashboardSummaryChartGuardTimeout) {
+      clearTimeout(window.__kpDashboardSummaryChartGuardTimeout);
+      window.__kpDashboardSummaryChartGuardTimeout = null;
+    }
+    var restoring = false;
+    function restoreIfChanged(){
+      if (restoring) return;
+      restoring = true;
+      try {
+        var currentChart = document.getElementById('finance-chart');
+        var currentSummary = document.getElementById('finance-chart-summary');
+        var currentTitle = document.getElementById('finance-chart-title');
+        if (currentChart && currentChart.innerHTML !== snapshot.chartHtml) {
+          currentChart.innerHTML = snapshot.chartHtml;
+          currentChart.setAttribute('data-kp-dashboard-summary-chart', snapshot.key);
+        }
+        if (currentSummary && currentSummary.innerHTML !== snapshot.summaryHtml) {
+          currentSummary.innerHTML = snapshot.summaryHtml;
+          currentSummary.setAttribute('data-kp-dashboard-summary-chart', snapshot.key);
+        }
+        if (currentTitle && currentTitle.textContent !== snapshot.titleText) {
+          currentTitle.textContent = snapshot.titleText;
+          currentTitle.setAttribute('data-kp-dashboard-summary-chart', snapshot.key);
+        }
+      } finally {
+        restoring = false;
+      }
+    }
+    var observer = new MutationObserver(function(){ setTimeout(restoreIfChanged, 0); });
+    [chart, sum, title].forEach(function(el){
+      if (el) observer.observe(el, { childList:true, subtree:true, characterData:true });
+    });
+    window.__kpDashboardSummaryChartObserver = observer;
+    window.__kpDashboardSummaryChartGuardTimeout = setTimeout(function(){
+      try { observer.disconnect(); } catch(_e) {}
+      if (window.__kpDashboardSummaryChartObserver === observer) window.__kpDashboardSummaryChartObserver = null;
+      window.__kpDashboardSummaryChartGuardTimeout = null;
+    }, 12000);
   }
   function renderSummaryChart(summary){
     var f = summary.finance || {};
