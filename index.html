@@ -3185,32 +3185,156 @@ function getSafeNextReceiptId() {
   return candidate;
 }
 
+function kpAddReceiptIdsFromSection(section, usedIds) {
+  if (!section || !usedIds) return;
+  let arr = [];
+  if (Array.isArray(section)) {
+    arr = section;
+  } else if (typeof section === 'object') {
+    arr = Object.keys(section).map(function(k){
+      const v = section[k];
+      if (v && typeof v === 'object') return v;
+      const n = parseInt(k, 10);
+      return Number.isFinite(n) ? { id:n } : null;
+    }).filter(Boolean);
+  }
+  arr.forEach(function(p){
+    const raw = (p && typeof p === 'object') ? (p.id || p.receiptNo || p.receiptNumber || p.number) : p;
+    const id = parseInt(raw, 10);
+    if (Number.isFinite(id) && id > 0) usedIds.add(id);
+  });
+}
+
+async function kpFetchFirebaseReceiptIds() {
+  const usedIds = new Set();
+  function add(section){ kpAddReceiptIdsFromSection(section, usedIds); }
+  try {
+    const base = String(typeof FB_URL !== 'undefined' ? FB_URL : '').replace(/\/$/, '');
+    if (!base) return usedIds;
+    const urls = [
+      base + '/payments.json?ts=' + Date.now(),
+      base + '/deletedPayments.json?ts=' + Date.now(),
+      base + '/tombstones/payments.json?ts=' + Date.now()
+    ];
+    const results = await Promise.all(urls.map(function(url){
+      return fetch(url, { cache:'no-store' }).then(function(res){
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      }).catch(function(){ return null; });
+    }));
+    results.forEach(add);
+  } catch(_) {}
+  return usedIds;
+}
+
 async function getSafeNextReceiptIdRemoteAware() {
   const usedIds = new Set();
-  function addUsedFromArray(arr){
-    if (!Array.isArray(arr)) return;
-    arr.forEach(function(p){
-      const raw = (p && typeof p === 'object') ? p.id : p;
-      const id = parseInt(raw, 10);
-      if (Number.isFinite(id) && id > 0) usedIds.add(id);
-    });
-  }
-  addUsedFromArray(typeof payments !== 'undefined' ? payments : []);
-  addUsedFromArray(typeof deletedPayments !== 'undefined' ? deletedPayments : []);
-  if (typeof tombstones !== 'undefined' && tombstones) addUsedFromArray(tombstones.payments);
-  try {
-    const res = await fetch(FB_URL + '.json', { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      addUsedFromArray(data && data.payments);
-      addUsedFromArray(data && data.deletedPayments);
-      addUsedFromArray(data && data.tombstones && data.tombstones.payments);
-    }
-  } catch(_) {}
+  kpAddReceiptIdsFromSection(typeof payments !== 'undefined' ? payments : [], usedIds);
+  kpAddReceiptIdsFromSection(typeof deletedPayments !== 'undefined' ? deletedPayments : [], usedIds);
+  if (typeof tombstones !== 'undefined' && tombstones) kpAddReceiptIdsFromSection(tombstones.payments, usedIds);
+  const remoteIds = await kpFetchFirebaseReceiptIds();
+  remoteIds.forEach(function(id){ usedIds.add(id); });
   if (!usedIds.size) return 1;
   let candidate = 1;
   usedIds.forEach(function(id){ if (id >= candidate) candidate = id + 1; });
   return candidate;
+}
+
+async function kpReceiptIdExistsAnywhere(id, editingId) {
+  const target = parseInt(id, 10);
+  const current = parseInt(editingId, 10);
+  if (!Number.isFinite(target) || target <= 0) return false;
+  const usedIds = new Set();
+  kpAddReceiptIdsFromSection(typeof payments !== 'undefined' ? payments : [], usedIds);
+  kpAddReceiptIdsFromSection(typeof deletedPayments !== 'undefined' ? deletedPayments : [], usedIds);
+  if (typeof tombstones !== 'undefined' && tombstones) kpAddReceiptIdsFromSection(tombstones.payments, usedIds);
+  const remoteIds = await kpFetchFirebaseReceiptIds();
+  remoteIds.forEach(function(x){ usedIds.add(x); });
+  if (Number.isFinite(current) && current === target) return false;
+  return usedIds.has(target);
+}
+
+async function kpAllocateNextReceiptIdCounter(localMinimum) {
+  var fallback = getSafeNextReceiptId();
+  localMinimum = Math.max(parseInt(localMinimum || 0, 10) || 0, fallback);
+  var base = String(typeof FB_URL !== 'undefined' ? FB_URL : '').replace(/\/$/, '');
+  if (!base) return localMinimum;
+  var url = base + '/counters/lastPaymentId.json';
+  async function shallowMax(path) {
+    try {
+      var res = await fetch(base + '/' + path + '.json?shallow=true&ts=' + Date.now(), { cache:'no-store' });
+      if (!res.ok) return 0;
+      var data = await res.json();
+      var max = 0;
+      if (Array.isArray(data)) {
+        data.forEach(function(v){ var n = parseInt(v, 10); if (Number.isFinite(n) && n > max) max = n; });
+      } else if (data && typeof data === 'object') {
+        Object.keys(data).forEach(function(k){
+          var n = parseInt(String(k).replace(/^k_?/, '').replace(/[^0-9]/g, ''), 10);
+          if (Number.isFinite(n) && n > max) max = n;
+        });
+      }
+      return max;
+    } catch(_e) {
+      return 0;
+    }
+  }
+  var maxKeyBeforeAllocate = Math.max(await shallowMax('payments'), await shallowMax('deletedPayments'));
+  if (maxKeyBeforeAllocate > 0) localMinimum = Math.max(localMinimum, maxKeyBeforeAllocate + 1);
+  for (var attempt = 0; attempt < 4; attempt++) {
+    try {
+      var read = await fetch(url, { cache:'no-store', headers:{ 'X-Firebase-ETag':'true' } });
+      if (!read.ok) throw new Error('HTTP ' + read.status);
+      var etag = read.headers.get('ETag') || '*';
+      var current = parseInt(await read.json(), 10);
+      if (!Number.isFinite(current) || current < 0) current = 0;
+      var nextId = Math.max(current + 1, localMinimum);
+      var write = await fetch(url, {
+        method:'PUT',
+        headers:{ 'Content-Type':'application/json', 'if-match':etag },
+        body:JSON.stringify(nextId)
+      });
+      if (write.ok) return nextId;
+      if (write.status !== 412) throw new Error('HTTP ' + write.status);
+    } catch(_e) {
+      break;
+    }
+  }
+  return localMinimum;
+}
+
+async function kpPeekNextReceiptIdCounter(localMinimum) {
+  var fallback = getSafeNextReceiptId();
+  localMinimum = Math.max(parseInt(localMinimum || 0, 10) || 0, fallback);
+  var base = String(typeof FB_URL !== 'undefined' ? FB_URL : '').replace(/\/$/, '');
+  if (!base) return localMinimum;
+  function keyNumber(k) {
+    var n = parseInt(String(k).replace(/^k_?/, '').replace(/[^0-9]/g, ''), 10);
+    return Number.isFinite(n) ? n : 0;
+  }
+  async function shallowMax(path) {
+    try {
+      var res = await fetch(base + '/' + path + '.json?shallow=true&ts=' + Date.now(), { cache:'no-store' });
+      if (!res.ok) return 0;
+      var data = await res.json();
+      var max = 0;
+      if (data && typeof data === 'object') {
+        Object.keys(data).forEach(function(k){ var n = keyNumber(k); if (n > max) max = n; });
+      }
+      return max;
+    } catch(_e) {
+      return 0;
+    }
+  }
+  try {
+    var read = await fetch(base + '/counters/lastPaymentId.json?ts=' + Date.now(), { cache:'no-store' });
+    var current = read.ok ? parseInt(await read.json(), 10) : 0;
+    if (!Number.isFinite(current) || current < 0) current = 0;
+    var maxKey = Math.max(await shallowMax('payments'), await shallowMax('deletedPayments'));
+    return Math.max(current + 1, localMinimum, maxKey + 1);
+  } catch(_e) {
+    return localMinimum;
+  }
 }
 
 function getSafeNextExpenseId(){
@@ -7412,7 +7536,7 @@ function lookupStudentForPay(idVal) {
   const s = students.find(function(x){ return x.id === id; });
   if (s) selectStudentForPay(id);
 }
-function openAddPay(){
+async function openAddPay(){
   editingPayId = null;
   document.getElementById('np-date').value=new Date().toISOString().slice(0,10);
   ['np-who','np-amt','np-amtwords','np-desc','np-rcvr','np-note','np-stuid','np-id','np-sub-end'].forEach(id=>{
@@ -7421,14 +7545,24 @@ function openAddPay(){
   });
   const info = document.getElementById('np-stuinfo');
   if (info) info.style.display = 'none';
-  document.getElementById('np-id').value = nextPayId;
-  document.getElementById('np-id').disabled = !(currentUser && currentUser.role === 'admin');
+  const idEl = document.getElementById('np-id');
+  if (idEl) {
+    idEl.value = nextPayId;
+    idEl.disabled = !(currentUser && currentUser.role === 'admin');
+  }
   const amtWordsEl = document.getElementById('np-amtwords');
   if (amtWordsEl) amtWordsEl.disabled = !(currentUser && currentUser.role === 'admin');
   document.getElementById('mo-pay-title').textContent = '💰 تسجيل دفعة جديدة';
   document.getElementById('pay-del-btn').style.display = 'none';
   document.getElementById('pay-save-btn').textContent = '💾 تسجيل';
   document.getElementById('mo-pay').classList.add('on');
+  try {
+    var previewId = await kpPeekNextReceiptIdCounter(getSafeNextReceiptId());
+    if (!editingPayId && idEl && document.getElementById('mo-pay').classList.contains('on')) {
+      idEl.value = previewId;
+      nextPayId = previewId;
+    }
+  } catch(_e) {}
 }
 
 function openEditPay(id){
@@ -7538,16 +7672,23 @@ async function savePayment(){
     // ✅ حفظ فردي
     await saveRecordRemoteAware({type:'payments', activeArrayName:'payments', record:savedPayment, keyField:'id', label:'السند'});
     if (savedStudent) await saveRecordRemoteAware({type:'students', activeArrayName:'students', record:savedStudent, keyField:'id', label:'الطالب'});
+    try { if (typeof window.kpSaveDashboardSummaryFromCurrentData === 'function') await window.kpSaveDashboardSummaryFromCurrentData(dashYear || new Date().getFullYear(), lastSavedAt); } catch(_summaryError) {}
     if (window.kpNotify) window.kpNotify('تم تعديل السند #' + savedPayment.id);
     else alert('✅ تم تعديل السند #' + savedPayment.id);
   } else {
-    // ✅ FIX: استخدم الرقم الآمن مع فحص remote حتى ما يصير تعارض مع رقم محذوف
-    let newId = await getSafeNextReceiptIdRemoteAware();
+    // ✅ احجز رقم السند من عداد صغير في Firebase، بدون قراءة قسم المدفوعات بالكامل.
+    let requestedId = 0;
     if (currentUser && currentUser.role === 'admin') {
-      const requestedId = parseInt(idInput && idInput.value);
-      if (requestedId) newId = requestedId;
+      requestedId = parseInt(idInput && idInput.value, 10) || 0;
+    }
+    let newId = await kpAllocateNextReceiptIdCounter(getSafeNextReceiptId());
+    let receiptWasAdjusted = false;
+    if (requestedId && requestedId !== newId) {
+      if (idInput) idInput.value = newId;
+      receiptWasAdjusted = true;
     }
     if (payments.some(function(x){ return x.id === newId; })) { alert('رقم الإيصال مستخدم مسبقاً'); return; }
+    if (idInput) idInput.value = newId;
 
     const stuid = parseInt((document.getElementById('np-stuid')||{}).value) || null;
     const p = {
@@ -7577,7 +7718,8 @@ async function savePayment(){
     // ✅ حفظ فردي
     await saveRecordRemoteAware({type:'payments', activeArrayName:'payments', record:savedPayment, keyField:'id', label:'السند'});
     if (savedStudent) await saveRecordRemoteAware({type:'students', activeArrayName:'students', record:savedStudent, keyField:'id', label:'الطالب'});
-    if (window.kpNotify) window.kpNotify('تم تسجيل الدفعة بنجاح (#' + savedPayment.id + ')');
+    try { if (typeof window.kpSaveDashboardSummaryFromCurrentData === 'function') await window.kpSaveDashboardSummaryFromCurrentData(dashYear || new Date().getFullYear(), lastSavedAt); } catch(_summaryError) {}
+    if (window.kpNotify) window.kpNotify((receiptWasAdjusted ? 'تم تحديث رقم السند تلقائياً ثم ' : '') + 'تم تسجيل الدفعة بنجاح (#' + savedPayment.id + ')');
     else alert('✅ تم تسجيل الدفعة بنجاح (#' + savedPayment.id + ')');
   }
 }
@@ -7662,6 +7804,7 @@ async function saveExpense(){
     closeAll();renderExpenses();renderDash();
     // ✅ حفظ فردي
     await saveRecordRemoteAware({type:'expenses', activeArrayName:'expenses', record:e, keyField:'id', label:'المصروف'});
+    try { if (typeof window.kpSaveDashboardSummaryFromCurrentData === 'function') await window.kpSaveDashboardSummaryFromCurrentData(dashYear || new Date().getFullYear(), lastSavedAt); } catch(_summaryError) {}
     if (window.kpNotify) window.kpNotify('تم تعديل المصروف بنجاح');
     else alert('✅ تم تعديل المصروف بنجاح');
   } else {
@@ -7675,6 +7818,7 @@ async function saveExpense(){
     closeAll();renderExpenses();renderDash();
     // ✅ حفظ فردي
     await saveRecordRemoteAware({type:'expenses', activeArrayName:'expenses', record:newExp, keyField:'id', label:'المصروف'});
+    try { if (typeof window.kpSaveDashboardSummaryFromCurrentData === 'function') await window.kpSaveDashboardSummaryFromCurrentData(dashYear || new Date().getFullYear(), lastSavedAt); } catch(_summaryError) {}
     if (window.kpNotify) window.kpNotify('تم حفظ المصروف بنجاح');
     else alert('✅ تم حفظ المصروف بنجاح');
   }
@@ -17201,6 +17345,7 @@ document.addEventListener('click', function(e) {
     return txt(record.name || record.childName || record.studentName || record.who || record.desc || record.title || record.username || record.id || record.requestId || 'Not specified');
   }
   function ensureConfirmEnglish(){
+    return;
     var title=document.getElementById('kp-confirm-title'); if(title) title.textContent='Confirm action';
     var sub=document.getElementById('kp-confirm-sub'); if(sub) sub.textContent='Please review the action and record before continuing';
     var labels=document.querySelectorAll('.kp-confirm-label');
@@ -17210,7 +17355,7 @@ document.addEventListener('click', function(e) {
     var ok=document.getElementById('kp-confirm-ok'); if(ok) ok.textContent='Continue';
   }
   var previousKpConfirmAsync = window.kpConfirmAsync;
-  if (typeof previousKpConfirmAsync === 'function' && !previousKpConfirmAsync.__kpEnglishSafeWrapped) {
+  if (false && typeof previousKpConfirmAsync === 'function' && !previousKpConfirmAsync.__kpEnglishSafeWrapped) {
     window.kpConfirmAsync = function(action, record, message, options){
       ensureConfirmEnglish();
       options = options || {};
@@ -25378,7 +25523,7 @@ document.addEventListener('DOMContentLoaded', function(){
     page = normalizePage(page);
     var common = ['version','savedAt'];
     var map = {
-      dash: common,
+      dash: common.concat(['students','payments','expenses','attLog','CLASSES','renewals','registrationRequests']),
       students: common.concat(['students','CLASSES','tombstones','deletedStudents','nurserySettings']),
       att: common.concat(['students','CLASSES','attLog','attendanceLocks','nurserySettings']),
       finreport: common.concat(['payments','expenses','students','deletedPayments','deletedExpenses','tombstones','nurserySettings']),
@@ -25486,7 +25631,7 @@ document.addEventListener('DOMContentLoaded', function(){
     else if (page === 'eval' && typeof window.kpEvalRenderManagerList === 'function') window.kpEvalRenderManagerList();
   }
   async function loadNotificationBadgeSections(){
-    var paths = ['savedAt','renewals','students','payments','nurserySettings'];
+    var paths = ['savedAt','renewals','students','nurserySettings'];
     stats.sectionReads = 0;
     stats.estimatedBytes = 0;
     stats.lastSections = paths.slice();
@@ -25648,6 +25793,7 @@ document.addEventListener('DOMContentLoaded', function(){
   var dashRenderSeq = 0;
   var visibleDashYear = null;
   var visibleDashState = '';
+  var dashboardSummaryCalcVersion = 'dashboard-summary-v20260711-counter';
   var monthNames = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
   var sectionNames = ['students','payments','expenses','attLog','CLASSES','renewals','registrationRequests'];
 
@@ -25793,6 +25939,7 @@ document.addEventListener('DOMContentLoaded', function(){
     });
     return {
       version: 2,
+      calcVersion: dashboardSummaryCalcVersion,
       year: year,
       sourceSavedAt: txt(sourceSavedAt),
       generatedAt: new Date().toISOString(),
@@ -25913,7 +26060,7 @@ document.addEventListener('DOMContentLoaded', function(){
       var res = await fetch(base + '/dashboardSummary/' + year + '.json?ts=' + Date.now(), { cache:'no-store' });
       if (!res.ok) return null;
       var data = await res.json();
-      if (data && data.version && data.sourceSavedAt && data.sourceSavedAt === txt(sourceSavedAt)) {
+      if (data && data.version && data.calcVersion === dashboardSummaryCalcVersion && data.sourceSavedAt && data.sourceSavedAt === txt(sourceSavedAt)) {
         summaryCache[year] = data;
         return data;
       }
@@ -25942,13 +26089,9 @@ document.addEventListener('DOMContentLoaded', function(){
       var sourceSavedAt = await fetchSavedAt();
       var summary = await fetchSummary(year, sourceSavedAt);
       if (summary) return summary;
-      return {
-        version: 2,
-        year: year,
-        sourceSavedAt: sourceSavedAt,
-        needsManualBuild: true,
-        generatedAt: new Date().toISOString()
-      };
+      summary = await buildSummaryFromFreshFirebase(year, sourceSavedAt);
+      await saveSummary(summary);
+      return summary;
     })().finally(function(){ delete summaryRunningByYear[year]; });
     return summaryRunningByYear[year];
   }
@@ -25996,17 +26139,11 @@ document.addEventListener('DOMContentLoaded', function(){
       dashRenderTimer = null;
       loadOrBuildSummary(year).then(function(summary){
         if (seq !== dashRenderSeq) return;
-        if (summary && summary.needsManualBuild && typeof fallbackRender === 'function') {
-          visibleDashYear = year;
-          visibleDashState = 'fallback|' + year + '|' + (summary.sourceSavedAt || '');
-          fallbackRender.apply(fallbackThis, fallbackArgs || []);
-          return;
-        }
         renderSummaryState(summary);
       }).catch(function(error){
         if (seq !== dashRenderSeq) return;
         console.warn('[KP dashboard summary test] failed:', error && error.message ? error.message : error);
-        if (typeof fallbackRender === 'function') fallbackRender.apply(fallbackThis, fallbackArgs || []);
+        renderSummaryNotReady({ year: year, needsManualBuild: true });
       });
     }, 100);
   }
@@ -26035,6 +26172,24 @@ document.addEventListener('DOMContentLoaded', function(){
     year = Number(year || selectedYear());
     var sourceSavedAt = await fetchSavedAt();
     var summary = await buildSummaryFromFreshFirebase(year, sourceSavedAt);
+    await saveSummary(summary);
+    visibleDashState = '';
+    renderSummaryState(summary);
+    return summary;
+  };
+  window.kpSaveDashboardSummaryFromCurrentData = async function(year, sourceSavedAt){
+    year = Number(year || selectedYear());
+    sourceSavedAt = txt(sourceSavedAt || (typeof lastSavedAt !== 'undefined' ? lastSavedAt : '') || await fetchSavedAt());
+    if (!sourceSavedAt) return null;
+    var summary = buildSummaryFromFirebaseData(year, {
+      students: (typeof students !== 'undefined' ? students : []),
+      payments: (typeof payments !== 'undefined' ? payments : []),
+      expenses: (typeof expenses !== 'undefined' ? expenses : []),
+      attLog: (typeof attLog !== 'undefined' ? attLog : {}),
+      CLASSES: (typeof CLASSES !== 'undefined' ? CLASSES : {}),
+      renewals: (typeof renewals !== 'undefined' ? renewals : []),
+      registrationRequests: (typeof registrationRequests !== 'undefined' ? registrationRequests : {})
+    }, sourceSavedAt);
     await saveSummary(summary);
     visibleDashState = '';
     renderSummaryState(summary);
