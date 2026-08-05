@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#2a8b54">
+<title>قطة وكلب يلعبان | Kids Park</title>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800;900&family=Marhey:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --g1: #2a8b54;
+  --g2: #3eb377;
+  --y1: #f5b400;
+  --bg: #f0f7fa;
+  --text: #24372a;
+  --white: #fff;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: 'Tajawal', sans-serif;
+  min-height: 100vh;
+  background: radial-gradient(circle at 20% 20%, #fff4d6 0, transparent 30%),
+              radial-gradient(circle at 80% 10%, #d6efff 0, transparent 30%),
+              linear-gradient(135deg, #f0f7fa, #e7f4f7);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  gap: 20px;
+}
+
+header {
+  text-align: center;
+}
+header h1 {
+  font-family: 'Marhey', 'Tajawal', sans-serif;
+  font-size: clamp(22px, 5vw, 36px);
+  color: var(--g1);
+  text-shadow: 0 2px 8px rgba(42,139,84,.15);
+}
+header p {
+  color: #6b8470;
+  font-size: 15px;
+  margin-top: 4px;
+}
+
+.player-wrap {
+  width: min(700px, 100%);
+  background: #fff;
+  border-radius: 24px;
+  box-shadow: 0 20px 60px rgba(42,139,84,.18);
+  overflow: hidden;
+  border: 2px solid #d4edd9;
+}
+
+canvas {
+  width: 100%;
+  display: block;
+  background: #87ceeb;
+  cursor: pointer;
+}
+
+.controls {
+  padding: 14px 18px;
+  background: #f7fbf8;
+  border-top: 1.5px solid #cce8d6;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.progress-bar {
+  width: 100%;
+  height: 8px;
+  background: #d4edd9;
+  border-radius: 99px;
+  cursor: pointer;
+  position: relative;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--g2), var(--g1));
+  width: 0%;
+  transition: width 0.1s linear;
+  pointer-events: none;
+}
+
+.btn-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.btn-play {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: none;
+  background: linear-gradient(135deg, var(--g2), var(--g1));
+  color: #fff;
+  font-size: 18px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(42,139,84,.3);
+  transition: transform .15s, box-shadow .15s;
+  flex-shrink: 0;
+}
+.btn-play:hover { transform: scale(1.08); box-shadow: 0 6px 18px rgba(42,139,84,.4); }
+.btn-play:active { transform: scale(.95); }
+
+.btn-restart {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1.5px solid #cce8d6;
+  background: #fff;
+  color: var(--g1);
+  font-size: 15px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .15s;
+  flex-shrink: 0;
+}
+.btn-restart:hover { background: #e8f5ec; }
+
+.time-display {
+  font-size: 13px;
+  color: #6b8470;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin-right: auto;
+}
+
+.captions {
+  background: rgba(42,139,84,.08);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  min-height: 42px;
+  text-align: center;
+  transition: opacity .3s;
+}
+
+.back-link {
+  font-size: 14px;
+  color: var(--g1);
+  text-decoration: none;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  opacity: .8;
+  transition: opacity .15s;
+}
+.back-link:hover { opacity: 1; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🐱 قطة وكلب يلعبان 🐶</h1>
+  <p>Kids Park Nursery — فيديو تعليمي للأطفال</p>
+</header>
+
+<div class="player-wrap">
+  <canvas id="stage" width="700" height="394"></canvas>
+
+  <div class="controls">
+    <div class="progress-bar" id="progressBar">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+    <div class="btn-row">
+      <button class="btn-play" id="btnPlay" title="تشغيل / إيقاف">▶</button>
+      <button class="btn-restart" id="btnRestart" title="إعادة">↺</button>
+      <span class="time-display" id="timeDisplay">0:00 / 0:30</span>
+    </div>
+    <div class="captions" id="captions">اضغط على زر التشغيل للبدء ▶</div>
+  </div>
+</div>
+
+<a href="index.html" class="back-link">← العودة إلى الصفحة الرئيسية</a>
+
+<script>
+const DURATION = 30;
+const W = 700, H = 394;
+
+const canvas = document.getElementById('stage');
+const ctx    = canvas.getContext('2d');
+const btnPlay    = document.getElementById('btnPlay');
+const btnRestart = document.getElementById('btnRestart');
+const progressBar  = document.getElementById('progressBar');
+const progressFill = document.getElementById('progressFill');
+const timeDisplay  = document.getElementById('timeDisplay');
+const captionsEl   = document.getElementById('captions');
+
+let playing = false;
+let t = 0;
+let lastTs = null;
+let rafId  = null;
+
+const CAPTIONS = [
+  { from: 0,  to: 3,  text: '🌅 صباح الخير! القطة والكلب يستيقظان معاً' },
+  { from: 3,  to: 7,  text: '🐱 القطة تمتد وتتثاءب بعد النوم الهنيء' },
+  { from: 7,  to: 11, text: '🐶 الكلب يهز ذيله بفرح ويريد اللعب' },
+  { from: 11, to: 15, text: '🎾 الكلب يمسك الكرة ويركض نحو القطة' },
+  { from: 15, to: 19, text: '🐱 القطة تقفز في الهواء بخفة وأناقة' },
+  { from: 19, to: 23, text: '🤝 يلعبان معاً بسعادة وصداقة رائعة' },
+  { from: 23, to: 27, text: '🌟 الصداقة بين القطة والكلب جميلة جداً' },
+  { from: 27, to: 30, text: '💚 Kids Park — نُربّي الأصدقاء الصغار 💚' },
+];
+
+function lerp(a, b, k) { return a + (b - a) * k; }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function easeInOut(k) { return k < .5 ? 2*k*k : -1+(4-2*k)*k; }
+function ease(t, from, duration) {
+  const k = clamp((t - from) / duration, 0, 1);
+  return easeInOut(k);
+}
+
+function drawBackground(t) {
+  const sky = ctx.createLinearGradient(0, 0, 0, H * 0.65);
+  sky.addColorStop(0, '#5bbde8');
+  sky.addColorStop(1, '#a8dff5');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H * 0.65);
+
+  const sunY = lerp(H * 0.5, H * 0.08, ease(t, 0, 5));
+  ctx.save();
+  ctx.globalAlpha = 0.95;
+  const sunGrad = ctx.createRadialGradient(W * 0.12, sunY, 2, W * 0.12, sunY, 44);
+  sunGrad.addColorStop(0, '#fff7a0');
+  sunGrad.addColorStop(0.5, '#f5c842');
+  sunGrad.addColorStop(1, 'rgba(245,200,66,0)');
+  ctx.fillStyle = sunGrad;
+  ctx.beginPath();
+  ctx.arc(W * 0.12, sunY, 44, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  drawCloud(ctx, W * 0.25 + Math.sin(t * 0.15) * 18, H * 0.12, 0.9);
+  drawCloud(ctx, W * 0.6  + Math.sin(t * 0.11 + 1) * 14, H * 0.07, 0.65);
+  drawCloud(ctx, W * 0.8  + Math.sin(t * 0.09 + 2) * 10, H * 0.18, 0.75);
+
+  const grass = ctx.createLinearGradient(0, H * 0.62, 0, H);
+  grass.addColorStop(0, '#3eb377');
+  grass.addColorStop(1, '#2a8b54');
+  ctx.fillStyle = grass;
+  ctx.fillRect(0, H * 0.62, W, H * 0.38);
+
+  ctx.fillStyle = 'rgba(255,255,255,.07)';
+  ctx.fillRect(0, H * 0.62, W, 6);
+
+  for (let i = 0; i < 12; i++) {
+    const fx = 30 + i * 56 + Math.sin(i * 7.3) * 18;
+    const fy = H * 0.65 + Math.sin(i * 3.7) * 16;
+    drawFlower(ctx, fx, fy, 10 + Math.sin(i) * 3, i);
+  }
+}
+
+function drawCloud(ctx, x, y, scale) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = 'rgba(255,255,255,.88)';
+  ctx.beginPath();
+  ctx.arc(0,   0,  28, 0, Math.PI * 2);
+  ctx.arc(36, -6,  22, 0, Math.PI * 2);
+  ctx.arc(-30,-4,  20, 0, Math.PI * 2);
+  ctx.arc(14,  14, 24, 0, Math.PI * 2);
+  ctx.arc(-16, 12, 20, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawFlower(ctx, x, y, r, idx) {
+  const colors = ['#ff6b9d','#ffd93d','#ff8c42','#a29bfe','#fd79a8'];
+  const c = colors[idx % colors.length];
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.strokeStyle = '#2a8b54';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, r + 4);
+  ctx.lineTo(0, r + 16);
+  ctx.stroke();
+  ctx.fillStyle = c;
+  for (let p = 0; p < 5; p++) {
+    const a = (p / 5) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(a) * r * .7, Math.sin(a) * r * .7, r * .55, r * .4, a, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#fff176';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * .4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCat(ctx, x, y, scale, phase) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  const bodyBob = Math.sin(phase * 2) * 2;
+  const tailWag = Math.sin(phase * 3) * 18;
+  ctx.save();
+  ctx.strokeStyle = '#c0956e';
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-20, 30 + bodyBob);
+  ctx.quadraticCurveTo(-55, -10 + tailWag, -40, -40 + tailWag);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = '#e0a87a';
+  ctx.beginPath();
+  ctx.ellipse(0, 20 + bodyBob, 28, 22, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fde8d2';
+  ctx.beginPath();
+  ctx.ellipse(0, 24 + bodyBob, 14, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e0a87a';
+  ctx.beginPath();
+  ctx.arc(0, -14 + bodyBob, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#c0834a';
+  ctx.beginPath();
+  ctx.moveTo(-18, -32 + bodyBob); ctx.lineTo(-28, -52 + bodyBob); ctx.lineTo(-6, -36 + bodyBob);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(18, -32 + bodyBob); ctx.lineTo(28, -52 + bodyBob); ctx.lineTo(6, -36 + bodyBob);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#f9c6b4';
+  ctx.beginPath();
+  ctx.moveTo(-18, -34 + bodyBob); ctx.lineTo(-25, -48 + bodyBob); ctx.lineTo(-9, -36 + bodyBob);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(18, -34 + bodyBob); ctx.lineTo(25, -48 + bodyBob); ctx.lineTo(9, -36 + bodyBob);
+  ctx.closePath(); ctx.fill();
+  const blinkScale = (Math.sin(phase * 0.7) > 0.97) ? 0.15 : 1;
+  ctx.fillStyle = '#2d4a22';
+  ctx.save();
+  ctx.scale(1, blinkScale);
+  ctx.beginPath(); ctx.ellipse(-9, -14 + bodyBob / blinkScale, 5, 6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(9, -14 + bodyBob / blinkScale, 5, 6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,.7)';
+  ctx.beginPath(); ctx.arc(-7, -16 + bodyBob, 2, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(11, -16 + bodyBob, 2, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e8718a';
+  ctx.beginPath();
+  ctx.moveTo(-3, -8 + bodyBob); ctx.lineTo(3, -8 + bodyBob); ctx.lineTo(0, -5 + bodyBob);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(100,60,20,.4)';
+  ctx.lineWidth = 1.2;
+  ctx.lineCap = 'round';
+  [[-12,-7,-32,-9],[-12,-6,-30,-2],[12,-7,32,-9],[12,-6,30,-2]].forEach(([x1,y1,x2,y2]) => {
+    ctx.beginPath(); ctx.moveTo(x1, y1+bodyBob); ctx.lineTo(x2, y2+bodyBob); ctx.stroke();
+  });
+  ctx.fillStyle = '#c0834a';
+  [[-16,38],[-6,40],[6,40],[16,38]].forEach(([lx,ly]) => {
+    ctx.beginPath(); ctx.roundRect(lx-5, ly+bodyBob, 10, 14, 5); ctx.fill();
+  });
+  ctx.restore();
+}
+
+function drawDog(ctx, x, y, scale, phase, excited) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  const bodyBob = Math.sin(phase * 2.2) * 2;
+  const tailWag = Math.sin(phase * 6) * (excited ? 30 : 15);
+  ctx.save();
+  ctx.strokeStyle = '#8B5E3C';
+  ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(22, 28 + bodyBob);
+  ctx.quadraticCurveTo(55, -8 + tailWag, 44, -38 + tailWag);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = '#c8874e';
+  ctx.beginPath();
+  ctx.ellipse(0, 22 + bodyBob, 32, 26, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f5d4af';
+  ctx.beginPath();
+  ctx.ellipse(0, 28 + bodyBob, 16, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#c8874e';
+  ctx.beginPath();
+  ctx.arc(0, -16 + bodyBob, 28, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#8B5E3C';
+  ctx.beginPath(); ctx.ellipse(-24, -6+bodyBob, 10, 22, -0.4, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(24, -6+bodyBob, 10, 22, 0.4, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#f5d4af';
+  ctx.beginPath(); ctx.ellipse(0, -6+bodyBob, 14, 10, 0, 0, Math.PI*2); ctx.fill();
+  const blinkScale2 = (Math.sin(phase * 0.5 + 2) > 0.97) ? 0.1 : 1;
+  ctx.fillStyle = '#1a2e10';
+  ctx.save();
+  ctx.scale(1, blinkScale2);
+  ctx.beginPath(); ctx.ellipse(-10, -20+bodyBob/blinkScale2, 5.5, 6.5, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(10, -20+bodyBob/blinkScale2, 5.5, 6.5, 0, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,.7)';
+  ctx.beginPath(); ctx.arc(-8, -22+bodyBob, 2, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(12, -22+bodyBob, 2, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#3d2010';
+  ctx.beginPath(); ctx.ellipse(0, -9+bodyBob, 7, 5, 0, 0, Math.PI*2); ctx.fill();
+  if (excited) {
+    ctx.fillStyle = '#e8718a';
+    ctx.beginPath(); ctx.ellipse(4, 0+bodyBob, 6, 8, 0.2, 0, Math.PI*2); ctx.fill();
+  }
+  ctx.fillStyle = '#a66534';
+  [[-18,42],[-7,44],[7,44],[18,42]].forEach(([lx,ly]) => {
+    ctx.beginPath(); ctx.roundRect(lx-6, ly+bodyBob, 12, 16, 6); ctx.fill();
+  });
+  ctx.restore();
+}
+
+function drawBall(ctx, x, y, r) {
+  ctx.save();
+  ctx.translate(x, y);
+  const g = ctx.createRadialGradient(-r*.3, -r*.3, r*.1, 0, 0, r);
+  g.addColorStop(0, '#ffde59');
+  g.addColorStop(1, '#f5b400');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,.12)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(-r*.15, -r*.15, r*.6, 0.2, 1.8); ctx.stroke();
+  ctx.restore();
+}
+
+function drawSparkles(ctx, cx, cy, t) {
+  for (let i = 0; i < 6; i++) {
+    const a  = (i/6)*Math.PI*2 + t*2;
+    const d  = 40 + Math.sin(t*3+i)*12;
+    const sx = cx + Math.cos(a)*d;
+    const sy = cy + Math.sin(a)*d;
+    ctx.save();
+    ctx.globalAlpha = 0.6 + Math.sin(t*4+i)*0.4;
+    ctx.fillStyle = ['#ffd93d','#ff6b9d','#a29bfe','#55efc4'][i%4];
+    ctx.translate(sx, sy);
+    ctx.rotate(t+i);
+    ctx.beginPath();
+    for (let p = 0; p < 5; p++) {
+      const pa = (p/5)*Math.PI*2 - Math.PI/2;
+      const pb = pa + Math.PI/5;
+      if (p===0) ctx.moveTo(Math.cos(pa)*8, Math.sin(pa)*8);
+      else ctx.lineTo(Math.cos(pa)*8, Math.sin(pa)*8);
+      ctx.lineTo(Math.cos(pb)*3.5, Math.sin(pb)*3.5);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+}
+
+function render(t) {
+  ctx.clearRect(0, 0, W, H);
+  drawBackground(t);
+
+  const groundY  = H * 0.66;
+  const catIdleX = W * 0.28;
+  const dogIdleX = W * 0.72;
+
+  const catX = lerp(W*-0.05, catIdleX, ease(t, 0, 1.2));
+  const dogX = lerp(W*1.05,  dogIdleX, ease(t, 0, 1.2));
+
+  const catPhase  = t * 1.4;
+  const dogPhase  = t * 1.6;
+  const catScale  = 0.9 + 0.05 * Math.sin(t * 0.5);
+  const dogExcited = t >= 7;
+
+  const ballActive = t >= 11 && t <= 22;
+  const ballX = lerp(dogIdleX-30, catIdleX+30, clamp((t-11)/4, 0, 1));
+  const ballY = groundY - 30 - Math.sin(clamp((t-11)/4, 0, 1)*Math.PI)*120;
+
+  const catJumpY = (t>=15 && t<19) ? -Math.sin(clamp((t-15)/4,0,1)*Math.PI)*80 : 0;
+
+  const togetherK = ease(t, 19, 4);
+  const catFinalX = lerp(catIdleX, W*0.38, togetherK);
+  const dogFinalX = lerp(dogIdleX, W*0.62, togetherK);
+
+  if (t >= 23) drawSparkles(ctx, W*0.5, groundY-60, t);
+  if (ballActive) drawBall(ctx, ballX, ballY, 14);
+
+  const useCatX = t >= 19 ? catFinalX : catX;
+  const useDogX = t >= 19 ? dogFinalX : dogX;
+
+  ctx.save(); ctx.scale(-1,1);
+  drawDog(ctx, -useDogX, groundY-10, 1.0, dogPhase, dogExcited);
+  ctx.restore();
+  drawCat(ctx, useCatX, groundY-4+catJumpY, catScale, catPhase);
+
+  const fadeIn = clamp(1 - t/0.8, 0, 1);
+  if (fadeIn > 0) { ctx.fillStyle = `rgba(255,255,255,${fadeIn})`; ctx.fillRect(0,0,W,H); }
+
+  const fadeOut = ease(t, 28, 2);
+  if (fadeOut > 0) { ctx.fillStyle = `rgba(255,255,255,${fadeOut})`; ctx.fillRect(0,0,W,H); }
+
+  if (t >= 29.5) {
+    ctx.globalAlpha = ease(t, 29.5, 0.5);
+    ctx.fillStyle = 'rgba(42,139,84,.92)';
+    ctx.beginPath(); ctx.roundRect(W/2-180, H/2-55, 360, 110, 22); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 22px Marhey,Tajawal,sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Kids Park Nursery 🌱', W/2, H/2-20);
+    ctx.font = '16px Tajawal,sans-serif';
+    ctx.fillText('حضانة حديقة الأطفال', W/2, H/2+14);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function loop(ts) {
+  if (!playing) return;
+  if (lastTs===null) lastTs=ts;
+  t = Math.min(t + (ts-lastTs)/1000, DURATION);
+  lastTs = ts;
+  render(t); updateUI();
+  if (t < DURATION) rafId = requestAnimationFrame(loop);
+  else { playing=false; btnPlay.textContent='▶'; lastTs=null; }
+}
+
+function updateUI() {
+  progressFill.style.width = (t/DURATION*100)+'%';
+  const s = Math.floor(t); const m = Math.floor(s/60);
+  timeDisplay.textContent = `${m}:${(s%60).toString().padStart(2,'0')} / 0:30`;
+  const cap = CAPTIONS.find(c => t>=c.from && t<c.to);
+  captionsEl.textContent = cap ? cap.text : (t>=DURATION ? '🎉 انتهى الفيديو! شكراً للمشاهدة' : '');
+}
+
+btnPlay.addEventListener('click', () => {
+  if (t>=DURATION) t=0;
+  playing=!playing;
+  btnPlay.textContent = playing ? '⏸' : '▶';
+  if (playing) { lastTs=null; rafId=requestAnimationFrame(loop); }
+});
+
+btnRestart.addEventListener('click', () => {
+  playing=false; btnPlay.textContent='▶'; t=0; lastTs=null;
+  if (rafId) cancelAnimationFrame(rafId);
+  render(0); updateUI();
+  captionsEl.textContent='اضغط على زر التشغيل للبدء ▶';
+});
+
+canvas.addEventListener('click', () => btnPlay.click());
+
+progressBar.addEventListener('click', (e) => {
+  const rect = progressBar.getBoundingClientRect();
+  t = clamp((e.clientX-rect.left)/rect.width*DURATION, 0, DURATION);
+  render(t); updateUI();
+});
+
+render(0); updateUI();
+</script>
+</body>
+</html>
