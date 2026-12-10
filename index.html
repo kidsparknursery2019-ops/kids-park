@@ -16549,6 +16549,7 @@ document.addEventListener('click', function(e) {
   function safeKey(raw){
     raw = txt(raw);
     if (!raw) raw = 'request_' + Date.now();
+    if (/^req_[0-9]+_[a-z0-9]+$/.test(raw)) return raw;
     try { return (typeof kpSafeFirebaseKey === 'function') ? kpSafeFirebaseKey(raw) : raw.replace(/[.#$\[\]\/\s]/g, '_').slice(0,180); }
     catch(_e){ return raw.replace(/[.#$\[\]\/\s]/g, '_').slice(0,180); }
   }
@@ -16893,7 +16894,7 @@ document.addEventListener('click', function(e) {
     };
   };
 
-  setTimeout(function(){ syncAll({ silent:true }).catch(function(){}); }, 800);
+  setTimeout(function(){ Promise.resolve(window.syncRegistrationRequestsFromFirebase({silent:true})).catch(function(){}); }, 800);
 })();
 </script>
 
@@ -22093,6 +22094,7 @@ document.addEventListener('DOMContentLoaded', function(){
   function safeKey(v){
     v = txt(v);
     if (!v) return '';
+    if (/^req_[0-9]+_[a-z0-9]+$/.test(v)) return v;
     try { if (typeof kpSafeFirebaseKey === 'function') return kpSafeFirebaseKey(v); } catch(_e) {}
     return v.replace(/[.#$\[\]\/\s]/g, '_').slice(0, 180);
   }
@@ -25525,12 +25527,12 @@ document.addEventListener('DOMContentLoaded', function(){
     page = normalizePage(page);
     var common = ['version','savedAt'];
     var map = {
-      dash: common.concat(['students','payments','expenses','attLog','CLASSES','renewals','registrationRequests']),
+      dash: common.concat(['students','payments','expenses','attLog','CLASSES','renewals']),
       students: common.concat(['students','CLASSES','tombstones','deletedStudents','nurserySettings']),
       att: common.concat(['students','CLASSES','attLog','attendanceLocks','nurserySettings']),
       finreport: common.concat(['payments','expenses','students','deletedPayments','deletedExpenses','tombstones','nurserySettings']),
       renewals: common.concat(['renewals','deletedRenewals','tombstones','nurserySettings']),
-      forms: common.concat(['registrationRequests','studentChangeRequests','students','CLASSES','nurserySettings']),
+      forms: common.concat(['studentChangeRequests','students','CLASSES','nurserySettings']),
       otherdeleted: common.concat(['deletedStudents','deletedPayments','deletedExpenses','deletedRenewals','deletedClasses','tombstones','restoredKeys','CLASSES']),
       admin: common.concat(['kp_users','CLASSES','nurserySettings']),
       eval: common.concat(['students','evaluations','CLASSES','nurserySettings'])
@@ -25854,7 +25856,8 @@ document.addEventListener('DOMContentLoaded', function(){
   }
   async function fetchDashboardSections(){
     var pairs = await Promise.all(sectionNames.map(function(name){
-      return fetchJson(name, name === 'attLog' || name === 'CLASSES' || name === 'registrationRequests' ? {} : []).then(function(value){
+      var fetchValue = name === 'registrationRequests' ? fetch(FB_URL+'/registrationRequests/pending.json?shallow=true',{cache:'no-store'}).then(function(res){if(!res.ok)throw Error('Registration count HTTP '+res.status);return res.json();}).then(function(keys){return {pending:keys};}) : fetchJson(name, name === 'attLog' || name === 'CLASSES' ? {} : []);
+      return fetchValue.then(function(value){
         return [name, value];
       });
     }));
@@ -28147,6 +28150,133 @@ document.addEventListener('DOMContentLoaded', function(){
 })();
 </script>
 
+<script id="kp-registration-metadata-v2">
+(function(){
+  'use strict';
+  const folders=['pending','accepted','rejected'];
+  const status=f=>({pending:'pending',accepted:'approved',rejected:'rejected'}[f]);
+  const keyFor=(f,id)=>f+':'+id;
+  const publicAlias=/^(?:k_)?(req_[0-9]+_[a-z0-9]+)$/;
+  function suppressDecidedAliases(items){
+    const aliases=new Map();
+    for(const x of items){const m=x.id.match(publicAlias);if(!m)continue;const g=aliases.get(m[1])||[];g.push(x);aliases.set(m[1],g);}
+    const hidden=new Set();let count=0;
+    for(const group of aliases.values()){
+      if(group.length<2)continue;
+      const decided=group.filter(x=>x.status!=='pending');
+      if(decided.length===1){const d=decided[0];for(const r of group)if(r.status==='pending'&&r.name&&r.timestamp&&r.name===d.name&&r.timestamp===d.timestamp){hidden.add(r);count++;}}
+    }
+    return {visible:items.filter(x=>!hidden.has(x)),count};
+  }
+  const base=()=>FB_URL.replace(/\/+$/,'')+'/registrationRequests/';
+  const text=v=>typeof v==='string'?v.trim().slice(0,256):'';
+  let rows=[], running=null, lastGood=false, failed=null, lastSuccess=null, aliasCount=0;
+  function report(message,error){
+    const e=document.getElementById('kp-reg-list-status'); if(!e)return;
+    e.textContent=message; e.style.color=error?'#a01919':'#256941'; e.dataset.state=error?'error':'ok';
+  }
+  async function read(path, limit=12000){
+    const ctrl=new AbortController(); const timer=setTimeout(()=>ctrl.abort(),limit);
+    try{
+      const res=await fetch(base()+path,{cache:'no-store',signal:ctrl.signal});
+      if(!res.ok)throw Error('HTTP '+res.status);
+      return await res.json();
+    }finally{clearTimeout(timer);}
+  }
+  async function limited(jobs,limit,fn){
+    let next=0;const out=new Array(jobs.length);
+    await Promise.all(Array.from({length:Math.min(jobs.length,limit)},async()=>{
+      while(next<jobs.length){const i=next++;out[i]=await fn(jobs[i]);}
+    }));return out;
+  }
+  async function load(){
+    if(typeof currentUser==='undefined'||!currentUser)return {success:false,skipped:'not signed in'};
+    if(running)return running;
+    running=(async()=>{
+      report('جارٍ تحديث قائمة الطلبات…',false);
+      try{
+        const all=await Promise.allSettled(folders.map(async f=>{
+          const obj=await read(f+'.json?shallow=true');
+          if(obj!==null&&(typeof obj!=='object'||Array.isArray(obj)))throw Error('unexpected folder shape');
+          return Object.keys(obj||{}).map(id=>({f,id}));
+        }));
+        if(all.some(r=>r.status!=='fulfilled'))throw Error('folder unavailable: '+all.filter(r=>r.status==='rejected').map(r=>String(r.reason)).join('; '));
+        const choices=all.flatMap(r=>r.value);
+        const next=await limited(choices,8,async({f,id})=>{
+          const prefix=f+'/'+encodeURIComponent(id)+'/';
+          const meta=await read(prefix+'kpList.json');
+          let name=text(meta?.name),timestamp=text(meta?.timestamp);
+          if(!name)name=text(await read(prefix+'name.json'))||text(await read(prefix+'childName.json'));
+          if(!timestamp)timestamp=text(await read(prefix+'timestamp.json'))||text(await read(prefix+'submittedAt.json'));
+          return {id,folder:f,status:status(f),token:keyFor(f,id),name,timestamp,missing:!name};
+        });
+        const safe=suppressDecidedAliases(next);rows=safe.visible;aliasCount=safe.count;lastGood=true;failed=null;lastSuccess=new Date();render();
+        return {success:true,count:rows.length};
+      }catch(e){failed=e;render();return {success:false,error:String(e)};}
+    })().finally(()=>{running=null;});
+    return running;
+  }
+  function render(){
+    const e=document.getElementById('forms-list');if(!e)return;
+    const counts={pending:0,approved:0,rejected:0}; rows.forEach(r=>counts[r.status]++);
+    ['pending','approved','rejected'].forEach(s=>{const n=document.getElementById('forms-'+s+'-count');if(n)n.textContent=lastGood?counts[s]:'—';});
+    const stamp=document.getElementById('forms-last-sync');if(stamp)stamp.textContent=lastSuccess?lastSuccess.toLocaleTimeString('ar-AE'):'—';
+    const badge=document.getElementById('forms-nav-badge'); if(badge){badge.textContent=lastGood?counts.pending:'—';badge.style.display=lastGood&&counts.pending?'inline-block':'none';}
+    if(failed){report(lastGood?'تعذّر تحديث الطلبات. المعروض هو آخر قائمة ناجحة. جرّب تحديث الطلبات الرسمية.':'تعذّر قراءة الطلبات. لا يمكن معرفة عدد الطلبات الجديدة الآن. جرّب تحديث الطلبات الرسمية.',true);}
+    else if(lastGood){const missing=rows.filter(r=>r.missing).length;report(aliasCount?'تم إخفاء نسخ معلّقة لها سجل قرار مطابق. لم تُحذف أي بيانات.':missing?'بعض الطلبات لا تحتوي على ملخّص. افتح الطلب لعرض التفاصيل.':'تم تحديث قائمة الطلبات.',!!(missing||aliasCount));}
+    const sel=document.getElementById('forms-filter')?.value||'pending';
+    const q=(document.getElementById('forms-search')?.value||'').trim().toLowerCase();
+    const subset=rows.filter(r=>(sel==='all'||r.status===sel)&&(!q||(r.name+' '+r.id+' '+r.timestamp).toLowerCase().includes(q)))
+      .sort((a,b)=>String(b.timestamp).localeCompare(String(a.timestamp))||b.id.localeCompare(a.id));
+    e.replaceChildren();
+    if(!subset.length){const empty=document.createElement('p');empty.textContent=!lastGood?'لم تُحمّل قائمة الطلبات بعد.':q?'لا توجد نتائج مطابقة.':failed?'لا توجد نتائج في آخر قائمة ناجحة.':'لا توجد طلبات في هذه القائمة.';e.append(empty);return;}
+    for(const r of subset){
+      const card=document.createElement('div');card.className='form-req-card';
+      const info=document.createElement('div');info.className='form-req-info';
+      const name=document.createElement('div');name.className='form-req-name';name.textContent=r.name||('طلب بلا ملخّص · '+r.id);
+      const date=document.createElement('div');date.className='form-req-meta';date.textContent=({pending:'قيد المراجعة',approved:'مقبول',rejected:'مرفوض'}[r.status])+(r.timestamp?' · '+r.timestamp.slice(0,10):'');
+      info.append(name,date);card.append(info);
+      const btn=document.createElement('button');btn.type='button';btn.className='btn btn-b btn-sm';btn.textContent='عرض الطلب';btn.onclick=()=>open(r,btn);card.append(btn);
+      if(r.status!=='pending'){
+        const back=document.createElement('button');back.type='button';back.className='btn btn-out btn-sm';back.textContent='تراجع';back.onclick=()=>open(r,back,'undo');card.append(back);
+      }
+      e.append(card);
+    }
+  }
+  async function open(meta,button,action){
+    button.disabled=true;
+    try{
+      const raw=await read(meta.folder+'/'+encodeURIComponent(meta.id)+'.json',30000);
+      if(!raw||typeof raw!=='object')throw Error('record unavailable');
+      const r=normalizeParentRegistrationRow(raw,meta.id);
+      r.firebaseKey=meta.id;r._fbKey=meta.id;r.status=meta.status;
+      r.name=r.name||raw.childName||'';r.nameEn=r.nameEn||raw.childNameEnglish||'';
+      r.childNameEn=r.childNameEn||r.nameEn;
+      syncedFormRows=(Array.isArray(syncedFormRows)?syncedFormRows:[]).filter(x=>x&&x.firebaseKey!==meta.id&&x.timestamp!==r.timestamp).concat(r);
+      window.syncedFormRows=syncedFormRows;
+      if(action==='undo'){await undoFormDecision(meta.id);await load();return;}
+      openFormDetail(r.timestamp);
+      const approve=document.getElementById('mo-form-detail-approve');
+      if(meta.status==='pending'&&approve&&approve.parentNode){
+        const reject=document.createElement('button');reject.type='button';reject.className='btn btn-r';reject.textContent='رفض الطلب';
+        reject.id='kp-meta-reject';document.getElementById(reject.id)?.remove();
+        reject.onclick=async()=>{reject.disabled=true;try{await rejectFormRow(r.timestamp);await load();}finally{reject.disabled=false;}};
+        approve.after(reject);
+      }else document.getElementById('kp-meta-reject')?.remove();
+    }catch(e){report('تعذّر فتح الطلب. لم تُعدّل أي بيانات. حدّث القائمة وحاول مرة أخرى.',true);}
+    finally{button.disabled=false;}
+  }
+  window.renderFormRequests=render; try{renderFormRequests=render;}catch(e){}
+  window.syncRegistrationRequestsFromFirebase=load;try{syncRegistrationRequestsFromFirebase=load;}catch(e){}
+  window.kpSyncRegistrationRequestsIncremental=load;
+  const update=window.updateFormsNavBadge;window.updateFormsNavBadge=function(){if(lastGood)render();else if(update)update.apply(this,arguments);};try{updateFormsNavBadge=window.updateFormsNavBadge;}catch(e){}
+  window.diagnoseRegistrationSources=load;
+  const toolbar=document.getElementById('sync-official-forms-btn');
+  if(toolbar){const n=document.createElement('p');n.id='kp-reg-list-status';n.setAttribute('role','status');n.setAttribute('aria-live','polite');toolbar.parentElement.after(n);}
+  const diag=document.querySelector('button[onclick="diagnoseRegistrationSources()"]');if(diag)diag.style.display='none';
+  render();
+})();
+</script>
 </body>
 
 </html>
