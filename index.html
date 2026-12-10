@@ -10894,6 +10894,7 @@ function autoSave() {
   // هذا يمنع رجوع بيانات قديمة أو اختفاء بيانات أضافها جهاز آخر.
   if (!initialCloudReadFinished && forceFullReplaceOnNextSync !== true) {
     if (typeof showSyncBadge === 'function') showSyncBadge('⏳ بانتظار قراءة Firebase قبل الحفظ السحابي');
+    window.__kpSaveQueuedUntilRead = true; // KP SAFE-SAVE: الحفظ يُنفَّذ تلقائياً بعد انتهاء أول قراءة
     return;
   }
 
@@ -10902,6 +10903,7 @@ function autoSave() {
     return;
   }
   clearTimeout(syncTimeout);
+  if (typeof showSyncBadge === 'function') showSyncBadge('⏳ جاري الحفظ...');
   syncTimeout = setTimeout(function(){
     syncTimeout = null;
     pushToFirebase();
@@ -11552,7 +11554,7 @@ async function pushChangedPathsToFirebase() {
   updates.version = 2;
   var changedCount = Object.keys(updates).filter(function(k){ return k !== 'savedAt' && k !== 'version'; }).length;
   if (built.initialized) {
-    if (typeof showSyncBadge === 'function') showSyncBadge('? ?? ????? ????? ??????');
+    if (typeof showSyncBadge === 'function') showSyncBadge('✅ تم تجهيز نقطة الحفظ');
     hasUnsavedChanges = false;
     return true;
   }
@@ -11576,7 +11578,7 @@ async function pushChangedPathsToFirebase() {
   persistCoreDataToLocalStorage();
   kpRefreshSaveSnapshot();
   hasUnsavedChanges = false;
-  if (typeof showSyncBadge === 'function') showSyncBadge(changedCount ? '? ????? - ?? ??? ????????? ???' : '? ?? ???? ??????? ????? ?????');
+  if (typeof showSyncBadge === 'function') showSyncBadge(changedCount ? '✅ تم الحفظ — تم رفع التعديلات فقط' : '✅ تم فحص البيانات، لا توجد تغييرات');
   return true;
 }
 function kpInstallSaveSnapshotHooks() {
@@ -11653,12 +11655,12 @@ async function pushToFirebase() {
       forceFullReplaceOnNextSync = false;
       hasUnsavedChanges = false;
       kpRefreshSaveSnapshot();
-      if (typeof showSyncBadge === 'function') showSyncBadge('? ?? ??????? ???????? ???????');
+      if (typeof showSyncBadge === 'function') showSyncBadge('✅ تم استبدال البيانات من النسخة الاحتياطية');
       return true;
     }
     return await pushChangedPathsToFirebase();
   } catch(e) {
-    if (typeof showSyncBadge === 'function') showSyncBadge('? ' + e.message);
+    if (typeof showSyncBadge === 'function') showSyncBadge('⚠️ تعذر الحفظ: ' + e.message);
     console.error('pushToFirebase error:', e);
     return false;
   } finally {
@@ -11684,7 +11686,7 @@ async function loadFromFirebase() {
   }
   showSyncBadge('⏳ جاري التحميل...');
   try {
-    const res = await fetch(FB_URL + '.json', { cache: 'no-store' });
+    const res = await fetch(FB_URL + '.json?kpLight=1', { cache: 'no-store' }); // KP SAFE-SAVE: بدون طلبات التسجيل الضخمة
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     kpNormalizeFirebaseObjectSections(data);
@@ -27941,6 +27943,207 @@ document.addEventListener('DOMContentLoaded', function(){
   async function selected(e){var f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;try{if(typeof showSyncBadge==='function')showSyncBadge('\u062c\u0627\u0631\u064a \u0641\u062d\u0635 \u0645\u0644\u0641 \u0627\u0644\u0645\u062f\u0641\u0648\u0639\u0627\u062a...');preview(await parse(f));if(typeof showSyncBadge==='function')showSyncBadge('\u062a\u0645 \u0641\u062d\u0635 \u0645\u0644\u0641 \u0627\u0644\u0645\u062f\u0641\u0648\u0639\u0627\u062a');}catch(err){alert('\u062a\u0639\u0630\u0631 \u0641\u062d\u0635 \u0645\u0644\u0641 \u0627\u0644\u0645\u062f\u0641\u0648\u0639\u0627\u062a:\n'+(err.message||err));}}
   function install(){if(document.getElementById('kp-clean-payment-button'))return;var normal=document.querySelector('#pg-payments button[onclick*="openImport"]');if(!normal)return;var b=document.createElement('button');b.id='kp-clean-payment-button';b.className='btn btn-b btn-sm';b.textContent='\u267b \u0641\u062d\u0635/\u0627\u0633\u062a\u0628\u062f\u0627\u0644 \u0627\u0644\u062f\u062e\u0644';b.onclick=function(){if(!admin())return alert('\u0644\u0644\u0645\u062f\u064a\u0631 \u0641\u0642\u0637');document.getElementById('kp-clean-payment-file').click();};normal.insertAdjacentElement('afterend',b);var i=document.createElement('input');i.id='kp-clean-payment-file';i.type='file';i.accept='.xlsx,.xls';i.style.display='none';i.onchange=selected;document.body.appendChild(i);setInterval(function(){b.style.display=admin()?'':'none';},1000);}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install);else install();
+})();
+</script>
+
+<script>
+/* ===== KP SAFE-SAVE PATCH (2026-12-10) =====
+   Durable outbox for Firebase writes: every PATCH to the database is stored in localStorage
+   BEFORE it is sent, removed only after the server answers OK, retried with backoff / on "online" /
+   before every load, flushed on pagehide. Red banner while anything is unsaved. */
+(function(){
+  'use strict';
+  var KEY = 'kp_outbox_v1';
+  var DB_HOST = 'kids-park-nursery-default-rtdb.firebaseio.com';
+  var origFetch = window.fetch.bind(window);
+  var queue = [];
+  var flushing = false;
+  var dirtySince = 0;
+  var readFailed = false;
+
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || '[]');
+    if (Array.isArray(saved)) queue = saved.filter(function(e){ return e && e.url && typeof e.body === 'string'; })
+      .map(function(e){ e.inflight = false; e.next = 0; e.tries = e.tries || 0; return e; });
+  } catch(_e) { queue = []; }
+
+  function persist() {
+    try {
+      var list = queue.filter(function(e){ return !e.memOnly; }).map(function(e){ return {id:e.id,url:e.url,body:e.body,ts:e.ts,tries:e.tries}; });
+      if (list.length) localStorage.setItem(KEY, JSON.stringify(list)); else localStorage.removeItem(KEY);
+    } catch(_e) {
+      // storage full: keep the newest entries in memory only
+      if (queue.length) queue[queue.length-1].memOnly = true;
+    }
+  }
+  function isMeta(k){ return k === 'savedAt' || k === 'version'; }
+  function removeEntry(e){ var i = queue.indexOf(e); if (i >= 0) queue.splice(i, 1); }
+  function done(e) {
+    var idx = queue.indexOf(e);
+    var later = null;
+    try { later = JSON.parse(e.body); } catch(_e) {}
+    removeEntry(e);
+    // a newer successful write supersedes older pending writes of the same paths
+    if (later && typeof later === 'object') {
+      queue.slice().forEach(function(o, n){
+        if (o.inflight || o.url !== e.url || o.ts > e.ts) return;
+        var b; try { b = JSON.parse(o.body); } catch(_e) { return; }
+        if (!b || typeof b !== 'object') return;
+        Object.keys(b).forEach(function(k){
+          if (isMeta(k)) return;
+          var covered = Object.keys(later).some(function(lk){ return lk === k || k.indexOf(lk + '/') === 0; });
+          if (covered) delete b[k];
+        });
+        if (!Object.keys(b).filter(function(k){ return !isMeta(k); }).length) removeEntry(o);
+        else o.body = JSON.stringify(b);
+      });
+    }
+    persist(); ui();
+  }
+  function fail(e) {
+    e.inflight = false;
+    e.tries = (e.tries || 0) + 1;
+    e.next = Date.now() + Math.min(60000, 2000 * Math.pow(2, e.tries - 1));
+    persist(); ui();
+  }
+  function canSend() {
+    return navigator.onLine !== false && typeof currentUser !== 'undefined' && currentUser;
+  }
+  function sendEntry(e, keepalive) {
+    if (e.inflight) return Promise.resolve(false);
+    e.inflight = true;
+    var opts = {method:'PATCH', headers:{'Content-Type':'application/json'}, body:e.body};
+    if (keepalive) { try { if (new Blob([e.body]).size < 60000) opts.keepalive = true; } catch(_e) {} }
+    return origFetch(e.url, opts).then(function(res){
+      e.inflight = false;
+      if (res && res.ok) { done(e); return true; }
+      fail(e); return false;
+    }, function(){ fail(e); return false; });
+  }
+  async function flushAll(force) {
+    if (flushing || !canSend()) return;
+    flushing = true;
+    try {
+      var list = queue.slice();
+      for (var i = 0; i < list.length; i++) {
+        var e = list[i];
+        if (queue.indexOf(e) < 0 || e.inflight) continue;
+        if (!force && e.next && e.next > Date.now()) continue;
+        await sendEntry(e, false);
+      }
+    } finally { flushing = false; }
+  }
+
+  // ---- light full-load: same data as the whole-tree read, minus the two huge request sections ----
+  var HEAVY = {registrationRequests:1, studentChangeRequests:1};
+  async function lightLoad(init) {
+    var base = 'https://' + DB_HOST + '/nursery_data';
+    var o = {cache:'no-store'};
+    var sh = await origFetch(base + '.json?shallow=true', o);
+    if (!sh.ok) return sh;
+    var keys = Object.keys(await sh.json() || {}).filter(function(k){ return !HEAVY[k]; });
+    var parts = await Promise.all(keys.map(function(k){ return origFetch(base + '/' + encodeURIComponent(k) + '.json', o); }));
+    var out = {};
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i].ok) return new Response('{}', {status: 502}); // never return partial data
+      out[keys[i]] = await parts[i].json();
+    }
+    return new Response(JSON.stringify(out), {status: 200, headers: {'Content-Type': 'application/json'}});
+  }
+
+  // ---- wrap fetch: every PATCH to the database goes through the outbox ----
+  window.fetch = function(input, init) {
+    var url = typeof input === 'string' ? input : (input && input.url) || '';
+    var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    if (url.indexOf(DB_HOST) >= 0 && method === 'GET' && url.indexOf('nursery_data.json?kpLight=1') >= 0) {
+      return lightLoad(init).then(function(res){ readFailed = !(res && res.ok); ui(); return res; },
+        function(){ readFailed = true; ui(); return new Response('{}', {status:502}); });
+    }
+    if (url.indexOf(DB_HOST) >= 0 && method === 'GET' && /\/nursery_data\.json(\?|$)/.test(url)) {
+      return origFetch(input, init).then(function(res){ readFailed = !(res && res.ok); ui(); return res; },
+        function(err){ readFailed = true; ui(); throw err; });
+    }
+    if (method !== 'PATCH' || url.indexOf(DB_HOST) < 0 || !init || typeof init.body !== 'string') return origFetch(input, init);
+    var e = {id: Date.now() + '_' + Math.random().toString(36).slice(2), url: url, body: init.body, ts: Date.now(), tries: 0, inflight: true};
+    queue.push(e); persist(); ui();
+    return origFetch(input, init).then(function(res){
+      e.inflight = false;
+      if (res && res.ok) done(e); else fail(e);
+      return res;
+    }, function(err){ fail(e); throw err; });
+  };
+
+  // ---- capture edits still waiting in the 700 ms debounce, then flush when the page hides ----
+  function captureAndFlush() {
+    try {
+      var pending = (typeof syncTimeout !== 'undefined' && syncTimeout) || (typeof hasUnsavedChanges !== 'undefined' && hasUnsavedChanges);
+      if (pending && !(typeof isSyncing !== 'undefined' && isSyncing) && window.__kpSaveSnapshot && typeof kpBuildChangedPathUpdates === 'function') {
+        var built = kpBuildChangedPathUpdates();
+        var u = built && built.updates;
+        if (u && Object.keys(u).length) {
+          u.savedAt = new Date().toISOString(); u.version = 2;
+          queue.push({id: Date.now() + '_h' + Math.random().toString(36).slice(2), url: (typeof FB_URL !== 'undefined' ? FB_URL : 'https://' + DB_HOST + '/nursery_data') + '.json', body: JSON.stringify(u), ts: Date.now(), tries: 0});
+          persist();
+        }
+      }
+    } catch(_e) {}
+    queue.slice().forEach(function(e){ if (!e.inflight) sendEntry(e, true); });
+  }
+  window.addEventListener('pagehide', captureAndFlush);
+  document.addEventListener('visibilitychange', function(){ if (document.hidden) captureAndFlush(); else flushAll(true); });
+  window.addEventListener('online', function(){ flushAll(true); });
+  window.addEventListener('beforeunload', function(ev){
+    if (queue.length || (typeof hasUnsavedChanges !== 'undefined' && hasUnsavedChanges)) { ev.preventDefault(); ev.returnValue = ''; return ''; }
+  });
+  setInterval(function(){ if (queue.length) flushAll(false); }, 5000);
+
+  // ---- replay leftovers BEFORE every cloud load; run queued saves right after the first read ----
+  function wrapLoad() {
+    if (typeof loadFromFirebase !== 'function' || loadFromFirebase.__kpOutbox) return;
+    var prev = loadFromFirebase;
+    var wrapped = async function() {
+      try { await Promise.race([flushAll(true), new Promise(function(r){ setTimeout(r, 20000); })]); } catch(_e) {}
+      var r = await prev.apply(this, arguments);
+      if (readFailed && typeof showSyncBadge === 'function') showSyncBadge('❌ تعذر تحميل البيانات من السيرفر');
+      if (window.__kpSaveQueuedUntilRead) {
+        window.__kpSaveQueuedUntilRead = false;
+        try { if (!readFailed) autoSave(); } catch(_e) {}
+      }
+      return r;
+    };
+    wrapped.__kpOutbox = true;
+    loadFromFirebase = wrapped;
+  }
+  wrapLoad();
+
+  // ---- red banner ----
+  var bar = null;
+  function ensureBar() {
+    if (bar || !document.body) return bar;
+    bar = document.createElement('div');
+    bar.id = 'kp-unsaved-bar';
+    bar.setAttribute('style', 'display:none;position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#c62828;color:#fff;font:700 14px Tahoma,Arial,sans-serif;text-align:center;padding:8px 12px;direction:rtl;box-shadow:0 2px 8px rgba(0,0,0,.4)');
+    bar.innerHTML = '<span id="kp-unsaved-msg"></span> <button id="kp-unsaved-retry" style="margin-inline-start:10px;background:#fff;color:#c62828;border:0;border-radius:6px;padding:3px 10px;font-weight:700;cursor:pointer">حاول الآن</button>';
+    document.body.appendChild(bar);
+    bar.querySelector('#kp-unsaved-retry').onclick = function(){ flushAll(true); try { if (typeof hasUnsavedChanges !== 'undefined' && hasUnsavedChanges && typeof pushToFirebase === 'function') pushToFirebase(); } catch(_e) {} };
+    return bar;
+  }
+  function ui() {
+    var b = ensureBar(); if (!b) return;
+    var unsaved = typeof hasUnsavedChanges !== 'undefined' && hasUnsavedChanges;
+    if (unsaved) { if (!dirtySince) dirtySince = Date.now(); } else dirtySince = 0;
+    var showDirty = queue.length > 0 || (unsaved && Date.now() - dirtySince > 1500);
+    var loggedIn = typeof currentUser !== 'undefined' && currentUser;
+    var msg = '';
+    if (showDirty) msg = '⚠️ بيانات غير محفوظة — لا تغلق الصفحة' + (queue.length ? ' (' + queue.length + ' بانتظار الإرسال، تتم إعادة المحاولة تلقائياً)' : '') + (navigator.onLine === false ? ' — لا يوجد إنترنت' : '');
+    else if (readFailed && loggedIn) msg = '❌ تعذر تحميل البيانات من السيرفر — لا تعدّل شيئاً قبل إعادة تحميل الصفحة';
+    b.style.display = msg ? 'block' : 'none';
+    b.querySelector('#kp-unsaved-msg').textContent = msg;
+    b.querySelector('#kp-unsaved-retry').style.display = showDirty ? '' : 'none';
+  }
+  setInterval(ui, 1000);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ui); else ui();
+  window.__kpOutbox = {size: function(){ return queue.length; }, flush: function(){ return flushAll(true); }};
 })();
 </script>
 
