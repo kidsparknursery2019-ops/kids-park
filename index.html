@@ -12672,13 +12672,11 @@ function openDuplicateDecisionModal(r, matches) {
     var target = students.find(function(s){ return s.id === sid; });
     if (!target) { alert('تعذر العثور على الطالب المحدد'); return; }
     if (!(await window.kpConfirmAsync(null, null, 'سيتم دمج بيانات الطلب مع سجل الطالب الحالي: ' + (target.name || '') + '. هل تريدين المتابعة؟'))) return;
-    await performApproveMerge(r, sid, {skipConfirm:true});
-    closeAll();
+    if (await performApproveMerge(r, sid, {skipConfirm:true})) closeAll();
   };
   newBtn.onclick = async function() {
     if (!(await window.kpConfirmAsync(null, null, 'سيتم تسجيل هذا الطلب كطالب جديد. هل تريدين المتابعة؟'))) return;
-    await performApproveNew(r, {skipConfirm:true});
-    closeAll();
+    if (await performApproveNew(r, {skipConfirm:true})) closeAll();
   };
   document.getElementById('mo-form-duplicates').classList.add('on');
 }
@@ -16863,6 +16861,8 @@ document.addEventListener('click', function(e) {
     if (!row || folderFromStatus(row.status) === 'pending') return;
     if (!(await window.kpConfirmAsync('تراجع عن قرار طلب تسجيل', row, 'هل تريد إرجاع هذا الطلب إلى قائمة الطلبات الجديدة؟', { okText:'إرجاع الطلب' }))) return;
     var updates = {};
+    var beforeUndo = Object.assign({}, row);
+    var beforeStudents = Array.isArray(students) ? students.slice() : [];
     var undo = row.undoData || {};
     if (folderFromStatus(row.status) === 'accepted' && row.approvedAction === 'new' && undo.createdStudentId != null) {
       var removeId = undo.createdStudentId;
@@ -16877,7 +16877,14 @@ document.addEventListener('click', function(e) {
     }
     var now = new Date().toISOString();
     Object.assign(row, { status:'pending', decisionAt:'', rowUpdatedAt:now, approvedAt:'', rejectedAt:'', approvedStudentId:null, approvedAction:'', undoData:null });
-    await saveDecision(row, 'pending', updates);
+    var saved = await saveDecision(row, 'pending', updates);
+    if (!saved) {
+      Object.keys(row).forEach(function(k){ delete row[k]; });
+      Object.assign(row, beforeUndo); students = beforeStudents;
+      window.kpRegistrationDecisionFailed?.(); return false;
+    }
+    window.kpRegistrationDecisionCommitted?.(row, 'pending');
+    return true;
   };
   try { undoFormDecision = window.undoFormDecision; } catch(_e){}
 
@@ -22058,7 +22065,7 @@ document.addEventListener('DOMContentLoaded', function(){
     row.rejectionReason = info.labelsAr.join('، ');
     row.rejectionReasonEnglish = info.labelsEn.join(', ');
     row.rejectionDetailedAt = new Date().toISOString();
-    setFormRowDecision(row, 'rejected', {
+    var saved = await setFormRowDecision(row, 'rejected', {
       approvedStudentId: null,
       approvedAction: 'reject',
       rejectionReasonIds: info.ids,
@@ -22069,8 +22076,10 @@ document.addEventListener('DOMContentLoaded', function(){
       rejectionNotes: info.note,
       undoData: { revertTo: 'pending' }
     });
-    try { renderFormRequests(); } catch(_e){}
-    try { if (typeof showSyncBadge === 'function') showSyncBadge('✅ تم رفض الطلب وسيتم إشعار ولي الأمر بالسبب'); } catch(_e){}
+    if (!saved) { window.kpRegistrationDecisionFailed?.(); return false; }
+    window.kpRegistrationDecisionCommitted?.(row, 'rejected');
+    try { if (typeof showSyncBadge === 'function') showSyncBadge('✅ تم حفظ رفض الطلب'); } catch(_e){}
+    return true;
   };
 })();
 </script>
@@ -22205,31 +22214,6 @@ document.addEventListener('DOMContentLoaded', function(){
         keys.forEach(function(k){ updates['registrationRequests/' + f + '/' + k] = null; });
       });
 
-      // Keep the user action fast: save the selected decision first, then do the
-      // heavier duplicate cleanup in the background after the UI has responded.
-      function queueDecisionCleanup(savedPayload, selectedFolder, identity, knownKeys){
-        setTimeout(async function(){
-          try {
-            var cleanup = {};
-            for (var ci = 0; ci < REG_FOLDERS.length; ci++) {
-              var cf = REG_FOLDERS[ci];
-              var remote = await readRegistrationFolder(cf);
-              Object.keys(remote || {}).forEach(function(k){
-                var r = remote[k];
-                if (!r || typeof r !== 'object') return;
-                var same = requestIdentity(r) === identity || knownKeys.indexOf(safeKey(k)) !== -1 || candidateKeys(r).some(function(rk){ return knownKeys.indexOf(rk) !== -1; });
-                if (!same) return;
-                if (cf !== selectedFolder || safeKey(k) !== savedPayload.firebaseKey) cleanup['registrationRequests/' + cf + '/' + safeKey(k)] = null;
-              });
-            }
-            if (Object.keys(cleanup).length) await fetch(base() + '.json', { method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(cleanup) });
-          } catch(cleanupError) {
-            try { console.warn('Registration background cleanup skipped', cleanupError); } catch(_e) {}
-          }
-        }, 1200);
-      }
-
-      queueDecisionCleanup(payload, folder, id, keys);
       updates['registrationRequests/' + folder + '/' + payload.firebaseKey] = Object.assign({}, payload, row);
       updates.savedAt = new Date().toISOString();
       updates.version = 3;
@@ -22250,7 +22234,7 @@ document.addEventListener('DOMContentLoaded', function(){
   function decisionForMail(status){ var f = folderFromStatus(status); return f === 'accepted' ? 'approved' : (f === 'rejected' ? 'rejected' : 'pending'); }
   async function notifyParentOnce(row, decision){
     decision = decisionForMail(decision);
-    if (!row || (decision !== 'approved' && decision !== 'rejected')) return;
+    if (!row || (decision !== 'approved' && decision !== 'rejected') || typeof window.kpNotifyRegistrationDecisionToParent !== 'function') return;
     var id = requestIdentity(row) + ':' + decision;
     if (notificationLocks[id]) return notificationLocks[id];
     if (txt(row.parentNotificationDecision) === decision && txt(row.parentNotificationStatus).toLowerCase() === 'sent') return;
@@ -22334,11 +22318,13 @@ document.addEventListener('DOMContentLoaded', function(){
     try {
       var saved = await saveRegistrationDecision(row, 'approved', updates);
       if (!saved) throw new Error('Save returned false');
+      window.kpRegistrationDecisionCommitted?.(row, 'accepted');
       await notifyParentOnce(row, 'approved');
       try { if (typeof showSyncBadge === 'function') showSyncBadge('✅ تم اعتماد طلب التسجيل وإضافة الطالب'); } catch(_e) {}
       return true;
     } catch(e) {
       students = students.filter(function(s){ return String(s && s.id) !== String(newStudent.id); });
+      window.kpRegistrationDecisionFailed?.();
       if (typeof window.kpShowFirebaseFailure === 'function') window.kpShowFirebaseFailure('approve registration request', e, { alert:true, record:row });
       else alert('Registration approval was not saved to Firebase: ' + (e && e.message ? e.message : e));
       return false;
@@ -22364,11 +22350,13 @@ document.addEventListener('DOMContentLoaded', function(){
     try {
       var saved = await saveRegistrationDecision(row, 'approved', updates);
       if (!saved) throw new Error('Save returned false');
+      window.kpRegistrationDecisionCommitted?.(row, 'accepted');
       await notifyParentOnce(row, 'approved');
       try { if (typeof showSyncBadge === 'function') showSyncBadge('✅ تم اعتماد طلب التسجيل ودمجه مع الطالب الحالي'); } catch(_e) {}
       return true;
     } catch(e) {
       students[idx] = before;
+      window.kpRegistrationDecisionFailed?.();
       if (typeof window.kpShowFirebaseFailure === 'function') window.kpShowFirebaseFailure('approve and merge registration request', e, { alert:true, record:row });
       else alert('Registration merge was not saved to Firebase: ' + (e && e.message ? e.message : e));
       return false;
@@ -22625,8 +22613,7 @@ document.addEventListener('DOMContentLoaded', function(){
         var ok = await window.kpConfirmAsync(L.confirmTitle, target, L.confirmMsgPrefix + (target.name || sid) + L.confirmMsgSuffix, { okText:L.confirmOk });
         if (!ok) { ov.classList.add('on'); return; }
       }
-      await performApproveMerge(row, sid, { skipConfirm:true, manualLink:true });
-      try { closeAll(); } catch(_e) {}
+      if (await performApproveMerge(row, sid, { skipConfirm:true, manualLink:true })) { try { closeAll(); } catch(_e) {} }
     };
     ov.classList.add('on');
     setTimeout(function(){ try { search.focus(); } catch(_e){} }, 80);
@@ -22656,7 +22643,7 @@ document.addEventListener('DOMContentLoaded', function(){
       + '<button class="btn btn-out" id="kp-accept-cancel" type="button" style="justify-content:center">' + esc(L.cancel) + '</button>'
       + '</div></div>';
     ov.querySelector('#kp-accept-cancel').onclick = function(){ ov.classList.remove('on'); };
-    ov.querySelector('#kp-accept-as-new').onclick = async function(){ ov.classList.remove('on'); await performApproveNew(row, { skipConfirm:true }); try { closeAll(); } catch(_e){} };
+    ov.querySelector('#kp-accept-as-new').onclick = async function(){ ov.classList.remove('on'); if (await performApproveNew(row, { skipConfirm:true })) { try { closeAll(); } catch(_e) {} } };
     ov.querySelector('#kp-accept-manual-link').onclick = function(){ ov.classList.remove('on'); window.openManualRegistrationLinkage(row); };
     var sug = ov.querySelector('#kp-accept-suggestions');
     if (sug) sug.onclick = function(){ ov.classList.remove('on'); openDuplicateDecisionModal(row, matches); };
@@ -28171,6 +28158,7 @@ document.addEventListener('DOMContentLoaded', function(){
   const base=()=>FB_URL.replace(/\/+$/,'')+'/registrationRequests/';
   const text=v=>typeof v==='string'?v.trim().slice(0,256):'';
   let rows=[], running=null, lastGood=false, failed=null, lastSuccess=null, aliasCount=0;
+  let decisionRevision=0, refreshQueued=false, decisionFailed=false;
   function report(message,error){
     const e=document.getElementById('kp-reg-list-status'); if(!e)return;
     e.textContent=message; e.style.color=error?'#a01919':'#256941'; e.dataset.state=error?'error':'ok';
@@ -28192,6 +28180,7 @@ document.addEventListener('DOMContentLoaded', function(){
   async function load(){
     if(typeof currentUser==='undefined'||!currentUser)return {success:false,skipped:'not signed in'};
     if(running)return running;
+    const readingRevision=decisionRevision;
     running=(async()=>{
       report('جارٍ تحديث قائمة الطلبات…',false);
       try{
@@ -28210,6 +28199,7 @@ document.addEventListener('DOMContentLoaded', function(){
           if(!timestamp)timestamp=text(await read(prefix+'timestamp.json'))||text(await read(prefix+'submittedAt.json'));
           return {id,folder:f,status:status(f),token:keyFor(f,id),name,timestamp,missing:!name};
         });
+        if(readingRevision!==decisionRevision)return {success:false,skipped:'decision changed during refresh'};
         const safe=suppressDecidedAliases(next);rows=safe.visible;aliasCount=safe.count;lastGood=true;failed=null;lastSuccess=new Date();render();
         return {success:true,count:rows.length};
       }catch(e){failed=e;render();return {success:false,error:String(e)};}
@@ -28222,7 +28212,8 @@ document.addEventListener('DOMContentLoaded', function(){
     ['pending','approved','rejected'].forEach(s=>{const n=document.getElementById('forms-'+s+'-count');if(n)n.textContent=lastGood?counts[s]:'—';});
     const stamp=document.getElementById('forms-last-sync');if(stamp)stamp.textContent=lastSuccess?lastSuccess.toLocaleTimeString('ar-AE'):'—';
     const badge=document.getElementById('forms-nav-badge'); if(badge){badge.textContent=lastGood?counts.pending:'—';badge.style.display=lastGood&&counts.pending?'inline-block':'none';}
-    if(failed){report(lastGood?'تعذّر تحديث الطلبات. المعروض هو آخر قائمة ناجحة. جرّب تحديث الطلبات الرسمية.':'تعذّر قراءة الطلبات. لا يمكن معرفة عدد الطلبات الجديدة الآن. جرّب تحديث الطلبات الرسمية.',true);}
+    if(decisionFailed){report('تعذّر تأكيد حفظ القرار. لم تتغيّر القائمة بناءً على هذا القرار. حدّث الطلبات الرسمية للتحقّق قبل المحاولة مجدداً.',true);}
+    else if(failed){report(lastGood?'تعذّر تحديث الطلبات. المعروض هو آخر قائمة ناجحة. جرّب تحديث الطلبات الرسمية.':'تعذّر قراءة الطلبات. لا يمكن معرفة عدد الطلبات الجديدة الآن. جرّب تحديث الطلبات الرسمية.',true);}
     else if(lastGood){const missing=rows.filter(r=>r.missing).length;report(aliasCount?'تم إخفاء نسخ معلّقة لها سجل قرار مطابق. لم تُحذف أي بيانات.':missing?'بعض الطلبات لا تحتوي على ملخّص. افتح الطلب لعرض التفاصيل.':'تم تحديث قائمة الطلبات.',!!(missing||aliasCount));}
     const sel=document.getElementById('forms-filter')?.value||'pending';
     const q=(document.getElementById('forms-search')?.value||'').trim().toLowerCase();
@@ -28243,6 +28234,30 @@ document.addEventListener('DOMContentLoaded', function(){
       e.append(card);
     }
   }
+  async function refreshAfterCommit(){
+    refreshQueued=true;
+    if(running)await running;
+    if(!refreshQueued)return;
+    refreshQueued=false;
+    await load();
+  }
+  window.kpRegistrationDecisionCommitted=(row,f)=>{
+    const id=String(row.firebaseKey||row._fbKey||row.requestId||'');
+    decisionRevision++; decisionFailed=false;
+    if(lastGood && id){
+      const old=rows.find(x=>x.id===id);
+      const name=text(row.kpList?.name)||text(row.name)||text(row.childName)||old?.name||'';
+      const timestamp=text(row.kpList?.timestamp)||text(row.timestamp)||text(row.submittedAt)||old?.timestamp||'';
+      rows=rows.filter(x=>x.id!==id).concat({id,folder:f,status:status(f),token:keyFor(f,id),name,timestamp,missing:!name});
+      render();
+    }
+    void refreshAfterCommit();
+  };
+  window.kpRegistrationDecisionFailed=()=>{decisionFailed=true;render();};
+  function syncList(options){
+    if(options?.silent===false){decisionFailed=false;}
+    return load();
+  }
   async function open(meta,button,action){
     button.disabled=true;
     try{
@@ -28254,20 +28269,24 @@ document.addEventListener('DOMContentLoaded', function(){
       r.childNameEn=r.childNameEn||r.nameEn;
       syncedFormRows=(Array.isArray(syncedFormRows)?syncedFormRows:[]).filter(x=>x&&x.firebaseKey!==meta.id&&x.timestamp!==r.timestamp).concat(r);
       window.syncedFormRows=syncedFormRows;
-      if(action==='undo'){await undoFormDecision(meta.id);await load();return;}
+      if(action==='undo'){await undoFormDecision(meta.id);return;}
       openFormDetail(r.timestamp);
       const approve=document.getElementById('mo-form-detail-approve');
       if(meta.status==='pending'&&approve&&approve.parentNode){
         const reject=document.createElement('button');reject.type='button';reject.className='btn btn-r';reject.textContent='رفض الطلب';
         reject.id='kp-meta-reject';document.getElementById(reject.id)?.remove();
-        reject.onclick=async()=>{reject.disabled=true;try{await rejectFormRow(r.timestamp);await load();}finally{reject.disabled=false;}};
+        reject.onclick=async()=>{reject.disabled=true;try{if(await rejectFormRow(r.timestamp)){document.getElementById('mo-form-detail')?.classList.remove('on');}}finally{reject.disabled=false;}};
         approve.after(reject);
       }else document.getElementById('kp-meta-reject')?.remove();
     }catch(e){report('تعذّر فتح الطلب. لم تُعدّل أي بيانات. حدّث القائمة وحاول مرة أخرى.',true);}
     finally{button.disabled=false;}
   }
+  const filterControl=document.getElementById('forms-filter');
+  if(filterControl){filterControl.removeAttribute('onchange');filterControl.addEventListener('change',render);}
+  const searchControl=document.getElementById('forms-search');
+  if(searchControl){searchControl.removeAttribute('oninput');searchControl.addEventListener('input',render);}
   window.renderFormRequests=render; try{renderFormRequests=render;}catch(e){}
-  window.syncRegistrationRequestsFromFirebase=load;try{syncRegistrationRequestsFromFirebase=load;}catch(e){}
+  window.syncRegistrationRequestsFromFirebase=syncList;try{syncRegistrationRequestsFromFirebase=syncList;}catch(e){}
   window.kpSyncRegistrationRequestsIncremental=load;
   const update=window.updateFormsNavBadge;window.updateFormsNavBadge=function(){if(lastGood)render();else if(update)update.apply(this,arguments);};try{updateFormsNavBadge=window.updateFormsNavBadge;}catch(e){}
   window.diagnoseRegistrationSources=load;
