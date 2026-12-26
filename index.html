@@ -5,6 +5,423 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
+<script id="kp-fast-sync-20261227">
+/* ============================================================
+   KP FAST SYNC LAYER v20261227
+   One layer UNDER all older patches. Every Firebase read/write passes here.
+
+   READS   - each section is downloaded once and shared by every patch that asks for it;
+             it is downloaded again only when Firebase says it changed.
+           - students / deletedStudents are served from nursery_data/kpLite: the same records
+             with scanned documents replaced by a short reference "kpdoc:students/k_12/imgPassport".
+             A document is downloaded only when somebody opens it.
+   WRITES  - references never reach the real records: an unchanged document is left untouched,
+             a moved one is copied from its original first. If the original cannot be read the
+             save is refused (and retried by the outbox), never saved without the document.
+   The original data in students / deletedStudents stays complete and is never deleted by this layer.
+   ============================================================ */
+(function(){
+  'use strict';
+  if (window.kpFast) return;
+  var HOST = 'kids-park-nursery-default-rtdb.firebaseio.com';
+  var BASE = 'https://' + HOST + '/nursery_data';
+  var DOC = 'kpdoc:';
+  var LITE = { students:'deletedStudents', deletedStudents:'students' };
+  var CACHED = { students:1, deletedStudents:1, payments:1, expenses:1, renewals:1, deletedPayments:1, deletedExpenses:1,
+    deletedRenewals:1, deletedClasses:1, attLog:1, attendanceLocks:1, CLASSES:1, nurserySettings:1, tombstones:1,
+    restoredKeys:1, evaluations:1, 'branding/logoDataUrl':1 };
+  var TTL = 5 * 60 * 1000;
+  var net = window.fetch.bind(window);
+
+  var cache = {}, inflight = {}, ver = {}, seen = {};
+  var meta = null, metaRun = null, prepRun = null, buildFails = 0, off = false;
+  var stats = { bytes:0, reads:0, by:{} };
+  var chain = Promise.resolve();
+
+  function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function enc(p){ return p.map(encodeURIComponent).join('/'); }
+  function isObj(v){ return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function isRef(v){ return typeof v === 'string' && v.slice(0, DOC.length) === DOC; }
+  function refTo(p){ return DOC + enc(p); }
+  function refPath(s){ return s.slice(DOC.length).split('/').map(decodeURIComponent); }
+  function isDoc(v){
+    if (typeof v !== 'string' || v.length < 1500) return false;
+    return /^\s*data:/i.test(v) || (v.length > 4000 && /^[A-Za-z0-9+\/=\s]+$/.test(v.slice(0, 600)) && !/\s/.test(v.slice(0, 60)));
+  }
+  function hasRef(v){
+    if (isRef(v)) return true;
+    if (v && typeof v === 'object') for (var k in v) if (hasRef(v[k])) return true;
+    return false;
+  }
+  function liteOf(v, p, dead){
+    if (isRef(v) || isDoc(v)) return dead && dead[p.join('/')] ? null : refTo(p);
+    if (Array.isArray(v)) return v.map(function(x, i){ return liteOf(x, p.concat(String(i)), dead); });
+    if (isObj(v)) { var o = {}; for (var k in v) o[k] = liteOf(v[k], p.concat(k), dead); return o; }
+    return v;
+  }
+  function getAt(o, p){ for (var i = 0; i < p.length; i++) { if (!o || typeof o !== 'object') return undefined; o = o[p[i]]; } return o; }
+  function setAt(o, p, v){
+    for (var i = 0; i < p.length - 1; i++) { if (!isObj(o[p[i]])) o[p[i]] = {}; o = o[p[i]]; }
+    if (v === null || v === undefined) delete o[p[p.length - 1]]; else o[p[p.length - 1]] = v;
+  }
+  function count(path, n){
+    stats.bytes += n; stats.reads++;
+    var s = path.split('/')[0].split('?')[0] || 'root'; stats.by[s] = (stats.by[s] || 0) + n;
+  }
+  function parse(url){
+    try {
+      var u = new URL(url, location.href);
+      if (u.hostname !== HOST) return null;
+      var m = u.pathname.replace(/\/+$/, '').match(/^\/nursery_data(?:\/(.*?))?\.json$/);
+      if (!m) return null;
+      return { path: m[1] ? m[1].split('/').filter(Boolean).map(decodeURIComponent) : [], q: u.searchParams };
+    } catch(_e) { return null; }
+  }
+  function jsonResponse(text, status){ return new Response(text, { status: status || 200, headers: { 'Content-Type':'application/json' } }); }
+
+  async function readText(path, query){
+    var res = await net(BASE + '/' + path + '.json' + (query ? '?' + query : ''), { cache:'no-store' });
+    var text = await res.text();
+    count(path, text.length);
+    return { ok: res.ok, status: res.status, text: text };
+  }
+  async function readJson(path, query){
+    var r = await readText(path, query);
+    if (!r.ok) { var e = new Error('Firebase HTTP ' + r.status + ' ' + path); e.status = r.status; throw e; }
+    return JSON.parse(r.text || 'null');
+  }
+  async function patch(updates){
+    var res = await net(BASE + '.json', { method:'PATCH', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(updates) });
+    if (!res.ok) { var e = new Error('Firebase HTTP ' + res.status); e.status = res.status; throw e; }
+  }
+  async function pool(items, n, fn){
+    var i = 0;
+    async function run(){ while (i < items.length) { var it = items[i++]; await fn(it); } }
+    await Promise.all(Array.from({ length: Math.min(n, items.length) }, run));
+  }
+  async function retry(fn){
+    for (var a = 0; ; a++) { try { return await fn(); } catch(e) { if (a >= 2 || (e.status && e.status < 500)) throw e; await new Promise(function(r){ setTimeout(r, 1500 * (a + 1)); }); } }
+  }
+
+  /* ---- change markers ---- */
+  function getMeta(maxAge){
+    if (meta && Date.now() - meta.t <= maxAge) return Promise.resolve(meta);
+    if (metaRun) return metaRun;
+    var run = metaRun = Promise.all([readJson('savedAt'), readJson('kpLite/m')]).then(function(r){
+      var m = isObj(r[1]) ? r[1] : null;
+      var x = { t: Date.now(), savedAt: r[0], m: m, trusted: !!(m && m.ready && m.at && m.at === r[0]) };
+      if (metaRun === run) { meta = x; metaRun = null; }
+      return x;
+    }, function(e){ if (metaRun === run) metaRun = null; throw e; });
+    return run;
+  }
+  function dropMeta(){ meta = null; metaRun = null; }
+  function token(name, x){
+    if (!x.trusted) return 's:' + x.savedAt;
+    var r = x.m.rev || {}; return 'r:' + (r._all || '') + ':' + (r[name.replace('/', '_')] || '');
+  }
+
+  /* ---- one-time preparation progress ---- */
+  function progress(done, total){
+    try {
+      var el = document.getElementById('kp-fast-progress');
+      if (done === null) { if (el) el.remove(); return; }
+      if (!document.body) return;
+      if (!el) {
+        el = document.createElement('div'); el.id = 'kp-fast-progress'; el.dir = 'rtl';
+        el.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483000;background:#fff;border:2px solid #2a8b54;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:12px 18px;width:min(420px,92vw);font-family:Tajawal,Tahoma,Arial,sans-serif;color:#165b35;font-size:14px;line-height:1.7';
+        document.body.appendChild(el);
+      }
+      var pct = total ? Math.round(done / total * 100) : 0;
+      el.innerHTML = '<b>تجهيز قائمة الطلاب السريعة (مرة واحدة فقط)</b><div>' + done + ' من ' + total + ' — يرجى عدم إغلاق الصفحة</div>' +
+        '<div style="height:10px;background:#e3f1e8;border-radius:8px;overflow:hidden;margin-top:6px"><div style="height:100%;width:' + pct + '%;background:#2faa67"></div></div>';
+    } catch(_e) {}
+  }
+
+  /* ---- keep kpLite complete ---- */
+  async function shallowKeys(path){ var o = await retry(function(){ return readJson(path, 'shallow=true'); }); return isObj(o) ? o : null; }
+  async function copyRecord(sec, k){
+    var rec = await retry(function(){ return readJson(enc([sec, k])); });
+    var up = {}; up['kpLite/' + sec + '/' + k] = rec === null ? null : liteOf(rec, [sec, k]);
+    await retry(function(){ return patch(up); });
+  }
+  async function build(){
+    // can this database hold the fast list? (if the rules say no, continue without it)
+    try { await patch({ 'kpLite/m/probe': uid() }); }
+    catch(e) { if (e.status && e.status < 500) { off = true; console.warn('[KP fast] kpLite is not writable; using plain mode', e.message); return; } throw e; }
+    var jobs = [];
+    for (var sec in LITE) {
+      var real = await shallowKeys(sec), have = await shallowKeys('kpLite/' + sec) || {};
+      var keys = Object.keys(real || {});
+      if (keys.length && keys.every(function(k){ return /^\d+$/.test(k); })) { off = true; console.warn('[KP fast] old array layout in ' + sec + '; using plain mode'); return; }
+      keys.forEach(function(k){ if (!have[k]) jobs.push([sec, k]); });
+    }
+    var done = 0; progress(0, jobs.length);
+    try { await pool(jobs, 4, async function(j){ await copyRecord(j[0], j[1]); progress(++done, jobs.length); }); }
+    finally { progress(null); }
+  }
+  // compare the fast list with the real records and repair any difference
+  async function sweep(){
+    var start = await readJson('savedAt');
+    var fix = {}, bad = [];
+    for (var sec in LITE) {
+      var real = await shallowKeys(sec) || {}, lite = await retry(function(){ return readJson('kpLite/' + sec); }) || {};
+      Object.keys(lite).forEach(function(k){ if (!real[k]) fix['kpLite/' + sec + '/' + k] = null; });
+      var known = [];
+      Object.keys(real).forEach(function(k){ if (!lite[k]) bad.push([sec, k]); else known.push(k); });
+      await pool(known, 12, async function(k){
+        var u = await retry(function(){ return readJson(enc([sec, k, 'updatedAt'])); });
+        if ((u || '') !== (lite[k].updatedAt || '')) bad.push([sec, k]);
+      });
+    }
+    await pool(bad, 4, function(j){ return copyRecord(j[0], j[1]); });
+    fix['kpLite/m/ready'] = 1; fix['kpLite/m/at'] = start || ''; fix['kpLite/m/rev'] = { _all: uid() };
+    await patch(fix);
+    dropMeta();
+  }
+  function ensureLite(){
+    if (off) return Promise.resolve(false);
+    if (prepRun) return prepRun;
+    prepRun = (async function(){
+      var x = await getMeta(1500);
+      if (x.trusted) return true;
+      try {
+        if (!x.m || !x.m.ready) await build();
+        if (off) return false;
+        await sweep(); buildFails = 0; return true;
+      } catch(e) {
+        console.warn('[KP fast] preparation interrupted, will resume:', e && e.message);
+        if (++buildFails >= 2) { off = true; return false; }
+        throw e;
+      }
+    })().finally(function(){ prepRun = null; });
+    return prepRun;
+  }
+
+  /* ---- reads ---- */
+  function section(name){
+    if (inflight[name]) return inflight[name];
+    var v = ver[name] || 0, run;
+    run = (async function(){
+      var lite = LITE[name] ? await ensureLite() : false;
+      var x = await getMeta(1500), tok = token(name, x) + (lite ? 'L' : ''), c = cache[name];
+      if (c && c.tok === tok && Date.now() - c.t < TTL) return c.text;
+      var r = await readText((lite ? 'kpLite/' : '') + name);
+      if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+      if (lite) { try { seen[name] = JSON.parse(r.text) || {}; } catch(_e) {} }
+      if ((ver[name] || 0) !== v) return null; // a save overtook this download
+      cache[name] = { tok: tok, t: Date.now(), text: r.text };
+      return r.text;
+    })().finally(function(){ if (inflight[name] === run) delete inflight[name]; }).then(function(text){ return text === null ? section(name) : text; });
+    inflight[name] = run;
+    return run;
+  }
+  /* ---- parents' change requests: same idea. New ones arrive from the parents' page, so keys are compared every time ---- */
+  var REQ = 'studentChangeRequests', reqRun = null, reqLast = null;
+  function requests(){
+    if (reqRun) return reqRun;
+    if (reqLast && Date.now() - reqLast.t < 5000) return Promise.resolve(reqLast.text);
+    var run = reqRun = (async function(){
+      if (off) return (await readText(REQ)).text;
+      var groups = ['pending','approved','accepted','rejected'], top = await shallowKeys(REQ) || {}, real = {}, jobs = [], fix = {}, out = {};
+      var have = await retry(function(){ return readJson('kpLite/requests'); }) || {};
+      await pool(groups.filter(function(g){ return top[g]; }), 4, async function(g){ real[g] = await shallowKeys(REQ + '/' + g) || {}; });
+      real._ = {}; Object.keys(top).forEach(function(k){ if (groups.indexOf(k) < 0) real._[k] = true; });
+      function path(g, k){ return g === '_' ? [REQ, k] : [REQ, g, k]; }
+      Object.keys(have).forEach(function(g){ Object.keys(have[g] || {}).forEach(function(k){ if (!real[g] || !real[g][k]) { fix['kpLite/requests/' + g + '/' + k] = null; delete have[g][k]; } }); });
+      for (var g in real) for (var k in real[g]) jobs.push([g, k]);
+      var done = 0, missing = jobs.filter(function(j){ return !have[j[0]] || !have[j[0]][j[1]]; }).length;
+      await pool(jobs, 6, async function(j){
+        var p = path(j[0], j[1]), old = have[j[0]] && have[j[0]][j[1]];
+        if (old && (j[0] === 'approved' || j[0] === 'accepted' || j[0] === 'rejected')) return;
+        if (old && ((await retry(function(){ return readJson(enc(p.concat('updatedAt'))); })) || '') === (old.updatedAt || '')) return;
+        var rec = await retry(function(){ return readJson(enc(p)); });
+        if (!have[j[0]]) have[j[0]] = {};
+        have[j[0]][j[1]] = fix['kpLite/requests/' + j[0] + '/' + j[1]] = liteOf(rec, p);
+        if (missing > 8) progress(++done, missing);
+      }).finally(function(){ if (missing > 8) progress(null); });
+      if (Object.keys(fix).length) patch(fix).catch(function(e){ console.warn('[KP fast] request list not stored', e && e.message); });
+      Object.keys(have).forEach(function(g){ if (g === '_') Object.assign(out, have[g]); else if (Object.keys(have[g]).length) out[g] = have[g]; });
+      return JSON.stringify(out);
+    })().then(function(text){ reqLast = { t: Date.now(), text: text }; return text; }).finally(function(){ reqRun = null; });
+    return run;
+  }
+  // one student: small copy, but only when it matches the real record's version
+  async function record(sec, k){
+    var r = await Promise.all([readJson('kpLite/' + enc([sec, k])), readJson(enc([sec, k, 'updatedAt']))]);
+    if (r[0] && (r[0].updatedAt || '') === (r[1] || '')) return r[0];
+    var full = await readJson(enc([sec, k]));
+    return full === null ? null : liteOf(full, [sec, k]);
+  }
+  function abortable(p, signal){
+    if (!signal) return p;
+    return Promise.race([p, new Promise(function(_, no){
+      function stop(){ no(new DOMException('Aborted', 'AbortError')); }
+      if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once:true });
+    })]);
+  }
+  function handleGet(u, input, init){
+    var name = u.path.join('/'), q = u.q, plain = !q.get('shallow') && !q.get('orderBy');
+    var headers = init && init.headers;
+    if (headers && JSON.stringify(headers).toLowerCase().indexOf('etag') >= 0) return null;
+    if (name === 'savedAt' && plain) return getMeta(1000).then(function(x){ return jsonResponse(JSON.stringify(x.savedAt === undefined ? null : x.savedAt)); });
+    if (CACHED[name] && plain) return section(name).then(function(t){ return jsonResponse(t); }, function(e){ if (e.status) return jsonResponse('null', e.status); throw e; });
+    if (name === REQ && plain) return requests().then(function(t){ return jsonResponse(t); }, function(e){ if (e.status) return jsonResponse('null', e.status); throw e; });
+    if (LITE[u.path[0]] && !off) {
+      if (u.path.length === 2 && plain && meta && meta.m && meta.m.ready) return record(u.path[0], u.path[1]).then(function(o){ return jsonResponse(JSON.stringify(o)); }, function(e){ if (e.status) return jsonResponse('null', e.status); throw e; });
+      if (u.path.length === 1 && q.get('orderBy')) return net(input, init).then(async function(res){
+        var t = await res.text(); count(name, t.length);
+        return jsonResponse(res.ok ? JSON.stringify(liteOf(JSON.parse(t), u.path)) : t, res.status);
+      });
+    }
+    return null;
+  }
+
+  /* ---- writes ---- */
+  async function original(ref, dest){
+    var src = refPath(ref), tries = [src], used = {};
+    if (LITE[src[0]]) tries.push([LITE[src[0]]].concat(src.slice(1)));
+    if (LITE[dest[0]]) tries.push(dest, [LITE[dest[0]]].concat(dest.slice(1)));
+    for (var i = 0; i < tries.length; i++) {
+      var p = enc(tries[i]); if (used[p]) continue; used[p] = 1;
+      var v = await retry(function(){ return readJson(p); });
+      if (v !== null && v !== '' && !isRef(v)) return v;
+    }
+    console.warn('[KP fast] document no longer exists anywhere:', ref);
+    return undefined;
+  }
+  async function fill(v, p, dead){
+    if (isRef(v)) { var d = await original(v, p); if (d === undefined) { dead[p.join('/')] = 1; return null; } return d; }
+    if (Array.isArray(v)) { var a = []; for (var i = 0; i < v.length; i++) a.push(await fill(v[i], p.concat(String(i)), dead)); return a; }
+    if (isObj(v)) { var o = {}; for (var k in v) o[k] = hasRef(v[k]) ? await fill(v[k], p.concat(k), dead) : v[k]; return o; }
+    return v;
+  }
+  async function expand(p, val, out, dead){
+    if (!hasRef(val)) { out[p.join('/')] = val; return; }
+    var keys = LITE[p[0]] && p.length >= 2 && isObj(val) ? await shallowKeys(enc(p)) : null;
+    if (!keys) { out[p.join('/')] = await fill(val, p, dead); return; }
+    for (var f in val) {
+      var c = p.concat(f), v = val[f];
+      if (v === undefined) continue;
+      if (isRef(v)) {
+        // the document already sits in this field of the real record: leave it alone
+        if (keys[f] && (enc(refPath(v)) === enc(c) || isRef(getAt(seen, c)))) continue;
+        var d = await original(v, c);
+        if (d === undefined) dead[c.join('/')] = 1; else out[c.join('/')] = d;
+      } else if (keys[f] && isObj(v) && hasRef(v)) await expand(c, v, out, dead);
+      else if (hasRef(v)) out[c.join('/')] = await fill(v, c, dead);
+      else out[c.join('/')] = v;
+    }
+    var before = getAt(seen, p);
+    if (isObj(before)) Object.keys(keys).forEach(function(k){ if (!(k in val) && k in before) out[p.concat(k).join('/')] = null; });
+  }
+  function toUpdates(u, method, body){
+    var up = {}, val = method === 'DELETE' ? null : JSON.parse(body);
+    if (method === 'PATCH' || !u.path.length) { for (var k in (val || {})) up[u.path.concat(k.split('/').filter(Boolean)).join('/')] = val[k]; }
+    else up[u.path.join('/')] = val;
+    return up;
+  }
+  async function send(u, method, init){
+    var updates = toUpdates(u, method, init && init.body);
+    delete updates.kpLite;
+    var refs = hasRef(updates), hot = {}, out = {}, dead = {}, small = {}, k, p;
+    for (k in updates) { p = k.split('/'); if (p[0] === REQ) reqLast = null; if (CACHED[p[0]]) hot[p[0]] = 1; if (p[0] === 'branding') hot['branding/logoDataUrl'] = 1; }
+    if (refs) for (k in updates) await expand(k.split('/'), updates[k], out, dead); else out = updates;
+    var ready = false, trusted = false;
+    if (!off) {
+      try { var x = await getMeta(0); ready = !!(x.m && x.m.ready); trusted = x.trusted; }
+      catch(_e) { ready = !!(meta && meta.m && meta.m.ready); }
+    }
+    if (ready) {
+      for (k in updates) { p = k.split('/'); if (LITE[p[0]]) small[k] = liteOf(updates[k], p, dead);
+        else if (p[0] === REQ && p.length > 1) out['kpLite/requests/' + (p.length === 2 ? '_/' + p[1] : p.slice(1).join('/'))] = liteOf(updates[k], p, dead); }
+      for (k in small) out['kpLite/' + k] = small[k];
+      for (k in hot) out['kpLite/m/rev/' + k.replace('/', '_')] = uid();
+      if (trusted && updates.savedAt) out['kpLite/m/at'] = updates.savedAt;
+    }
+    var opts = { method:'PATCH', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(out) };
+    if (init && init.keepalive && opts.body.length < 60000) opts.keepalive = true;
+    function touched(){ for (var h in hot) { ver[h] = (ver[h] || 0) + 1; delete cache[h]; delete inflight[h]; } dropMeta(); }
+    touched();
+    var stop = typeof AbortController === 'function' ? new AbortController() : null;
+    if (stop && !opts.keepalive) opts.signal = stop.signal;
+    return { student: !!(hot.students || hot.deletedStudents), go: function(){
+      var timer = setTimeout(function(){ if (stop) stop.abort(); }, 180000);
+      return net(BASE + '.json', opts).finally(function(){ clearTimeout(timer); }).then(function(res){
+        touched();
+        if (res.ok) for (var s in small) setAt(seen, s.split('/'), small[s]);
+        return res;
+      }, function(e){ touched(); throw e; });
+    } };
+  }
+  function handleWrite(u, method, init){
+    var first = u.path[0];
+    if (init && init.headers && JSON.stringify(init.headers).toLowerCase().indexOf('if-match') >= 0) return null;
+    if (u.path.length && !CACHED[first] && !(first === 'branding' && method === 'PUT')) return null;
+    if (method !== 'DELETE' && !(init && typeof init.body === 'string')) return null;
+    if (method === 'PUT' && first === 'branding' && cache['branding/logoDataUrl'] && cache['branding/logoDataUrl'].text === init.body) return Promise.resolve(jsonResponse(init.body));
+    // prepare in the order the saves were made, so a slow one can never land on top of a newer one
+    var job = chain.then(function(){ return send(u, method, init); }), sent = job.then(function(j){ return j.go(); });
+    chain = job.then(function(j){ return j.student ? sent : null; }).catch(function(){});
+    return sent;
+  }
+
+  window.fetch = function(input, init){
+    var url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (url.indexOf(HOST) < 0) return net(input, init);
+    var u = parse(url), method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase(), r = null;
+    if (u && u.path[0] !== 'kpLite') r = method === 'GET' ? handleGet(u, input, init) : handleWrite(u, method, init);
+    return r ? abortable(r, init && init.signal) : net(input, init);
+  };
+
+  /* ---- opening documents ---- */
+  var docs = {}, order = [];
+  function openRef(ref){
+    if (!docs[ref]) {
+      docs[ref] = original(ref, refPath(ref)).catch(function(e){ delete docs[ref]; throw e; });
+      order.push(ref); while (order.length > 24) delete docs[order.shift()];
+    }
+    return docs[ref];
+  }
+  var WAIT = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><rect width="120" height="90" fill="#eef7f1"/><text x="60" y="50" font-size="12" text-anchor="middle" fill="#2a8b54" font-family="Tahoma">جاري التحميل…</text></svg>');
+  function showDocs(root){
+    if (!root) return;
+    root.querySelectorAll('img[src^="' + DOC + '"]').forEach(function(img){
+      var ref = img.getAttribute('src'), link = img.closest('a'), fallback = img.getAttribute('onerror');
+      img.removeAttribute('onerror'); img.src = WAIT;
+      if (link) { link.removeAttribute('href'); link.style.cursor = 'pointer'; }
+      openRef(ref).then(function(d){
+        if (link) link.href = d || '#';
+        if (d && !/^\s*data:application\/pdf/i.test(d)) { img.src = typeof driveImgUrl === 'function' ? driveImgUrl(d) : d; img.onerror = function(){ img.onerror = null; img.replaceWith(document.createTextNode('📎 فتح الملف')); }; }
+        else img.replaceWith(document.createTextNode(d ? '📎 فتح الملف' : 'الملف غير متوفر'));
+      }, function(){
+        img.alt = 'تعذر تحميل المستند — اضغط للمحاولة';
+        if (link) link.onclick = function(ev){ ev.preventDefault(); link.onclick = null; img.setAttribute('src', ref); showDocs(root); };
+      });
+    });
+  }
+  // give fn() the real documents of one student, then put the short references back
+  async function withDocs(rec, fn){
+    var keys = Object.keys(rec || {}).filter(function(k){ return isRef(rec[k]); }), vals = await Promise.all(keys.map(function(k){ return openRef(rec[k]); })), old = {};
+    keys.forEach(function(k, i){ old[k] = rec[k]; rec[k] = vals[i] || ''; });
+    try { return fn(); } finally { keys.forEach(function(k){ rec[k] = old[k]; }); }
+  }
+  // put the real documents into a student record in memory (needed before an operation that can be undone)
+  async function loadDocs(rec){
+    var keys = Object.keys(rec || {}).filter(function(k){ return hasRef(rec[k]); });
+    for (var i = 0; i < keys.length; i++) rec[keys[i]] = await fill(rec[keys[i]], ['_', keys[i]], {});
+    return rec;
+  }
+  window.kpFast = {
+    // registration names in one small read instead of three requests per child
+    names: function(){ return off ? Promise.resolve(null) : readJson('kpLite/reg').catch(function(){ return null; }); },
+    saveNames: function(rows){ if (off || !rows.length) return; var up = {}; rows.forEach(function(r){ up['kpLite/reg/' + r.folder + '/' + r.id] = { n:r.name, t:r.timestamp }; }); patch(up).catch(function(){}); },
+    isRef:isRef, loadDocs:loadDocs, showDocs:showDocs, withDocs:withDocs, stats:stats,
+    refresh: function(){ cache = {}; dropMeta(); },
+    status: function(){ return { off:off, trusted: !!(meta && meta.trusted), megabytes: +(stats.bytes / 1e6).toFixed(2), reads: stats.reads, by: stats.by }; }
+  };
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover">
 <meta name="theme-color" content="#2a8b54">
 <meta name="color-scheme" content="light">
@@ -19,13 +436,13 @@
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <link rel="dns-prefetch" href="https://unpkg.com">
 
-<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;800;900&family=Marhey:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;800;900&family=Marhey:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 
 <!-- Heavy libs deferred — they don't block first paint -->
-<script defer src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-<script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
-<script defer src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 
 <!-- 🐛 BUGFIX: this handler used to be nested inside the xlsx <script src="..."> tag,
      where browsers ignore inline content. Lifted out so it actually runs. -->
@@ -8600,7 +9017,9 @@ async function restoreBackup(event) {
       // (1) النسخة الكاملة (legacy complete-firebase-and-local) تحتوي على __localFallback
       //     بصيغة محلية نظيفة — نفضّل استخدامها لأن جذر Firebase يحوّل المصفوفات إلى كائنات.
       if (backup && backup.__localFallback && typeof backup.__localFallback === 'object') {
-        var fb = backup.__localFallback;
+        var fb = Object.assign({}, backup.__localFallback);
+        // the cloud copy in the file is complete; the on-screen copy may hold only part of the data
+        if (backup.__firebaseSnapshotIncluded) Object.keys(fb).forEach(function(k){ if (backup[k] !== undefined && backup[k] !== null) delete fb[k]; });
         // ندمج __localFallback فوق الجذر مع الإبقاء على المفاتيح الإضافية الأخرى.
         var merged = Object.assign({}, backup, fb);
         // نحتفظ بـ version و backupDate من الجذر إذا كانت موجودة
@@ -11504,6 +11923,41 @@ function kpRefreshSaveSnapshot() {
   window.__kpSaveSnapshot = kpBuildSaveSnapshot();
   window.__kpSaveSnapshotReady = true;
 }
+// KP FAST SYNC 2026-12-27: records just received from Firebase become the baseline, so autosave never
+// uploads them back (this used to re-upload every student and could overwrite a colleague's newer edit).
+window.kpCloudSectionsApplied = function(names) {
+  try {
+    if (!window.__kpSaveSnapshot || !window.__kpSaveSnapshot.sections) return;
+    var fresh = kpBuildSaveSnapshot();
+    names.forEach(function(n){
+      if (fresh.sections[n]) window.__kpSaveSnapshot.sections[n] = fresh.sections[n];
+      if (fresh.meta[n] !== undefined) window.__kpSaveSnapshot.meta[n] = fresh.meta[n];
+    });
+  } catch(_e) {}
+};
+window.kpCloudStudentsApplied = function(records) {
+  try {
+    var base = window.__kpSaveSnapshot && window.__kpSaveSnapshot.sections && window.__kpSaveSnapshot.sections.students;
+    if (!base) return;
+    var map = kpMapForSaveArray(sanitizeEntityArray(records || []), 'id');
+    Object.keys(map).forEach(function(k){ base[k] = kpSaveHash(map[k]); });
+  } catch(_e) {}
+};
+// true while an edit of this section is still on its way out: cloud data must not replace it yet
+window.kpHasUnsentEdit = function(name) {
+  try {
+    if (!(hasUnsavedChanges || syncTimeout || isSyncing) || !window.__kpSaveSnapshot || !window.__kpSaveSnapshot.sections) return false;
+    var now = kpBuildSaveSnapshot(), was = window.__kpSaveSnapshot;
+    if (now.sections[name]) return JSON.stringify(now.sections[name]) !== JSON.stringify(was.sections[name] || {});
+    return now.meta[name] !== undefined && now.meta[name] !== was.meta[name];
+  } catch(_e) { return false; }
+};
+// send edits that are still waiting before fresh cloud data replaces what is on screen
+window.kpFlushPendingEdits = async function() {
+  try { if (initialCloudReadFinished && !isSyncing && (syncTimeout || hasUnsavedChanges)) await pushToFirebase(); } catch(_e) {}
+};
+// Arabic class names are stored as written; percent-encoding them created a second, garbled class
+function kpSavePathKey(key) { return String(key).replace(/[.#$\[\]\/]/g, '_'); }
 function kpAddChangedObjectPaths(updates, section, currentObj, previousHashes) {
   previousHashes = previousHashes || {};
   var currentHashes = {};
@@ -11511,10 +11965,10 @@ function kpAddChangedObjectPaths(updates, section, currentObj, previousHashes) {
     var value = currentObj[key];
     var hash = kpSaveHash(value);
     currentHashes[key] = hash;
-    if (previousHashes[key] !== hash) updates[section + '/' + encodeURIComponent(key)] = value;
+    if (previousHashes[key] !== hash) updates[section + '/' + kpSavePathKey(key)] = value;
   });
   Object.keys(previousHashes).forEach(function(key){
-    if (!Object.prototype.hasOwnProperty.call(currentHashes, key)) updates[section + '/' + encodeURIComponent(key)] = null;
+    if (!Object.prototype.hasOwnProperty.call(currentHashes, key)) updates[section + '/' + kpSavePathKey(key)] = null;
   });
 }
 function kpBuildChangedPathUpdates() {
@@ -11553,6 +12007,11 @@ async function pushChangedPathsToFirebase() {
   updates.savedAt = savedAt;
   updates.version = 2;
   var changedCount = Object.keys(updates).filter(function(k){ return k !== 'savedAt' && k !== 'version'; }).length;
+  if (!built.initialized && !changedCount) {
+    hasUnsavedChanges = false;
+    if (typeof showSyncBadge === 'function') showSyncBadge('✅ تم فحص البيانات، لا توجد تغييرات');
+    return true;
+  }
   if (built.initialized) {
     if (typeof showSyncBadge === 'function') showSyncBadge('✅ تم تجهيز نقطة الحفظ');
     hasUnsavedChanges = false;
@@ -18352,7 +18811,10 @@ document.addEventListener('click', function(e) {
     try {
       if (typeof showSyncBadge === 'function') showSyncBadge('جاري تجهيز نسخة احتياطية كاملة...');
       var firebaseData = await fetchFirebaseRoot();
+      delete firebaseData.kpLite; // rebuilt automatically; the full records are in students / deletedStudents
       var localData = localSnapshot();
+      // keep a local copy only for sections the cloud does not have (the screen copy can be older or partial)
+      Object.keys(localData).forEach(function(key){ if (firebaseData[key] !== undefined && firebaseData[key] !== null) delete localData[key]; });
       var firebaseManifest = {};
       Object.keys(firebaseData).forEach(function(key){
         var value = firebaseData[key];
@@ -21641,13 +22103,13 @@ document.addEventListener('DOMContentLoaded', function(){
   }
   function isAttachmentChange(c){
     c = c || {};
-    return !!(c.isAttachment || c.fileData || /^data:/i.test(clean(c.newValue)) || /^https?:\/\//i.test(clean(c.newValue)) && /\.(pdf|png|jpe?g|webp|gif)(\?|#|$)/i.test(clean(c.newValue)));
+    return !!(c.isAttachment || c.fileData || /^(data|kpdoc):/i.test(clean(c.newValue)) || /^https?:\/\//i.test(clean(c.newValue)) && /\.(pdf|png|jpe?g|webp|gif)(\?|#|$)/i.test(clean(c.newValue)));
   }
-  function attachmentValue(c){ c = c || {}; return c.fileData || (/^data:/i.test(clean(c.newValue)) || /^https?:\/\//i.test(clean(c.newValue)) ? clean(c.newValue) : ''); }
+  function attachmentValue(c){ c = c || {}; return c.fileData || (/^(data|kpdoc):/i.test(clean(c.newValue)) || /^https?:\/\//i.test(clean(c.newValue)) ? clean(c.newValue) : ''); }
   function shortValue(v){
     v = clean(v);
     if (!v) return '—';
-    if (/^data:/i.test(v)) return 'ملف مرفق';
+    if (/^(data|kpdoc):/i.test(v)) return 'ملف مرفق';
     if (v.length > 90) return v.slice(0,90) + '...';
     return v;
   }
@@ -21735,10 +22197,11 @@ document.addEventListener('DOMContentLoaded', function(){
     stu.updatedAt = new Date().toISOString();
   }
 
-  window.kpViewStudentChangeAttachment = function(requestId, fieldKey){
+  window.kpViewStudentChangeAttachment = async function(requestId, fieldKey){
     var r = requests.find(function(x){ return clean(x.id) === clean(requestId); });
     var c = r && r.changes && r.changes[fieldKey];
     if (!c) return alert('لم يتم العثور على المرفق داخل الطلب.');
+    try { if (window.kpFast) await window.kpFast.loadDocs(c); } catch(_e) { return alert('تعذر تحميل المرفق. تحقق من الإنترنت ثم حاول مرة أخرى.'); }
     var src = attachmentValue(c);
     if (!src) return alert('لا يوجد ملف قابل للعرض في هذا الطلب.');
     if (/^https?:\/\//i.test(src)) { window.open(src, '_blank'); return; }
@@ -21763,6 +22226,7 @@ document.addEventListener('DOMContentLoaded', function(){
       var ok = true;
       if (window.kpConfirmAsync) ok = await window.kpConfirmAsync('اعتماد طلب تعديل البيانات', (stu.name || r.studentName || 'طالب'), 'سيتم تحديث ملف الطالب ثم نقل الطلب من قيد المراجعة إلى المعتمدة. هل تريدين المتابعة؟', {okText:'اعتماد', title:'اعتماد طلب التعديل'});
       if (!ok) return;
+      if (window.kpFast) await window.kpFast.loadDocs(r);
       applyChangesToStudent(stu, r.changes || {});
       if (typeof persistCoreDataToLocalStorage === 'function') persistCoreDataToLocalStorage();
       if (typeof saveRecordRemoteAware === 'function') {
@@ -21809,7 +22273,7 @@ document.addEventListener('DOMContentLoaded', function(){
     window.renderFormRequests.__studentChangeWrapped = true;
     try { renderFormRequests = window.renderFormRequests; } catch(_e) {}
   }
-  document.addEventListener('DOMContentLoaded', function(){ window.kpLoadStudentChangeRequests(); });
+  // loaded when the requests page is opened (it used to download everything before anyone signed in)
 })();
 </script>
 
@@ -22814,13 +23278,14 @@ document.addEventListener('DOMContentLoaded', function(){
   function applyRemoteStudents(remoteStudents){
     if (!Array.isArray(remoteStudents) || !remoteStudents.length) return false;
     if (!Array.isArray(students)) students = [];
-    var changed = false;
+    var changed = false, fromCloud = [];
     remoteStudents.forEach(function(remote){
       if (!remote || remote.id == null) return;
       normalizeNote(remote);
       var idx = students.findIndex(function(local){ return local && sameId(local.id, remote.id); });
       if (idx < 0) {
         students.push(remote);
+        fromCloud.push(remote);
         changed = true;
         return;
       }
@@ -22831,9 +23296,11 @@ document.addEventListener('DOMContentLoaded', function(){
       var localNote = getNote(local);
       if (remoteStamp > localStamp || (remoteStamp === localStamp && remoteNote && remoteNote !== localNote)) {
         students[idx] = Object.assign({}, local, remote);
+        fromCloud.push(students[idx]);
         changed = true;
       }
     });
+    if (fromCloud.length && window.kpCloudStudentsApplied) window.kpCloudStudentsApplied(fromCloud);
     if (changed) {
       try { persistCoreDataToLocalStorage(); } catch(_e) {}
       try { if (typeof renderStudents === 'function') renderStudents(); } catch(_e) {}
@@ -25410,6 +25877,7 @@ document.addEventListener('DOMContentLoaded', function(){
     var body =
       '<div><b>' + phaseText + ':</b> ' + sectionText + '</div>' +
       '<div>قراءات الأقسام: <b>' + (stats.sectionReads || 0) + '</b> | الحجم التقريبي: <b>' + formatKb(stats.estimatedBytes) + '</b></div>' +
+      (function(){ try { var f = window.kpFast.status(), top = Object.keys(f.by).sort(function(a,b){ return f.by[b]-f.by[a]; })[0]; return '<div>إجمالي التنزيل منذ فتح الصفحة: <b>' + f.megabytes + ' MB</b>' + (top ? ' | الأكبر: <b>' + sectionLabel(top) + '</b> ' + (f.by[top]/1e6).toFixed(2) + ' MB' : '') + '</div>'; } catch(_e) { return ''; } })() +
       '<div>تحميل كامل تم منعه: <b>' + (stats.rootReadsIntercepted || 0) + '</b> | تحميل كامل فعلي اليوم: <b>' + fullReads + '</b></div>';
     el.innerHTML = controls + (state === 'minimized' ? '<div style="font-size:11px;color:#607d6b">' + phaseText + ': ' + sectionText + '</div>' : body);
   }
@@ -25526,7 +25994,11 @@ document.addEventListener('DOMContentLoaded', function(){
     };
     return map[page] || common;
   }
+  function cloudApplied(results){
+    if (window.kpCloudSectionsApplied) window.kpCloudSectionsApplied(results.filter(function(r){ return r.value !== undefined && r.value !== null; }).map(function(r){ return r.path; }));
+  }
   async function loadSectionsForPage(page){
+    if (window.kpFlushPendingEdits) await window.kpFlushPendingEdits();
     var paths = pathsForPage(page);
     stats.sectionReads = 0;
     stats.estimatedBytes = 0;
@@ -25556,11 +26028,13 @@ document.addEventListener('DOMContentLoaded', function(){
         } catch(_attendanceStudentRetryError) {}
       }
     }
+    if (window.kpHasUnsentEdit) results = results.filter(function(item){ return !window.kpHasUnsentEdit(item.path); });
     results.forEach(function(item){ applySection(item.path, item.value); });
     stats.lastLoadedAt = new Date().toISOString();
     updateIndicator('done', '');
     try { localStorage.setItem('kp_section_loader_stats', JSON.stringify(stats)); } catch(_e) {}
     try { if (typeof sanitizeCoreData === 'function') sanitizeCoreData(); } catch(_e2) {}
+    cloudApplied(results);
     try { if (typeof populateClassDropdowns === 'function') populateClassDropdowns(); } catch(_e3) {}
     return true;
   }
@@ -25588,6 +26062,7 @@ document.addEventListener('DOMContentLoaded', function(){
       attendanceLocks = asObject(values[3]);
       applySection('nurserySettings', values[4]);
       sanitizeCoreData();
+      if (window.kpCloudSectionsApplied) window.kpCloudSectionsApplied(['students','CLASSES','attLog','attendanceLocks','nurserySettings']);
       if (typeof populateClassDropdowns === 'function') populateClassDropdowns();
       var renderer = window.renderAtt;
       while (renderer && renderer.__kpOriginal) renderer = renderer.__kpOriginal;
@@ -25622,7 +26097,10 @@ document.addEventListener('DOMContentLoaded', function(){
     else if (page === 'eval' && typeof window.kpEvalRenderManagerList === 'function') window.kpEvalRenderManagerList();
   }
   async function loadNotificationBadgeSections(){
-    var paths = ['savedAt','renewals','students','nurserySettings'];
+    if (window.kpFlushPendingEdits) await window.kpFlushPendingEdits();
+    var paths = ['savedAt','renewals','students','nurserySettings','CLASSES','tombstones','restoredKeys','payments','expenses'];
+    // attendance marks being entered right now must never be replaced
+    try { if (!Object.keys(attLog || {}).length) paths.push('attLog'); } catch(_e) {}
     stats.sectionReads = 0;
     stats.estimatedBytes = 0;
     stats.lastSections = paths.slice();
@@ -25635,10 +26113,12 @@ document.addEventListener('DOMContentLoaded', function(){
           return { path:path, value:undefined, failed:true };
         });
     }));
+    if (window.kpHasUnsentEdit) results = results.filter(function(item){ return !window.kpHasUnsentEdit(item.path); });
     results.forEach(function(item){ applySection(item.path, item.value); });
     stats.lastLoadedAt = new Date().toISOString();
     updateIndicator('done', '');
     try { if (typeof sanitizeCoreData === 'function') sanitizeCoreData(); } catch(_e) {}
+    cloudApplied(results);
     try { if (typeof updateNotifications === 'function') updateNotifications(); } catch(_e2) {}
     try { if (typeof updateRegExpiryNotifications === 'function') updateRegExpiryNotifications(); } catch(_e3) {}
     return true;
@@ -26872,6 +27352,7 @@ document.addEventListener('DOMContentLoaded', function(){
   function shouldSkipField(k, v){
     k = txt(k).toLowerCase();
     if (/base64|dataurl|attachment|attachments|file|files|image|photo|avatar|logo|stamp|signature/.test(k)) return true;
+    if (typeof v === 'string' && v.slice(0, 6) === 'kpdoc:') return true;
     if (typeof v === 'string' && v.length > 1200 && /^data:|^[A-Za-z0-9+/]{1000,}=*$/.test(v.slice(0,1200))) return true;
     return false;
   }
@@ -28025,7 +28506,7 @@ document.addEventListener('DOMContentLoaded', function(){
   }
 
   // ---- light full-load: same data as the whole-tree read, minus the two huge request sections ----
-  var HEAVY = {registrationRequests:1, studentChangeRequests:1};
+  var HEAVY = {registrationRequests:1, studentChangeRequests:1, renewalAttachments:1, activityLog:1, dashboardSummary:1, kpLite:1};
   async function lightLoad(init) {
     var base = 'https://' + DB_HOST + '/nursery_data';
     var o = {cache:'no-store'};
@@ -28092,6 +28573,7 @@ document.addEventListener('DOMContentLoaded', function(){
     if (typeof loadFromFirebase !== 'function' || loadFromFirebase.__kpOutbox) return;
     var prev = loadFromFirebase;
     var wrapped = async function() {
+      if (window.kpFlushPendingEdits) await window.kpFlushPendingEdits();
       try { await Promise.race([flushAll(true), new Promise(function(r){ setTimeout(r, 20000); })]); } catch(_e) {}
       var r = await prev.apply(this, arguments);
       if (readFailed && typeof showSyncBadge === 'function') showSyncBadge('❌ تعذر تحميل البيانات من السيرفر');
@@ -28159,6 +28641,7 @@ document.addEventListener('DOMContentLoaded', function(){
   const text=v=>typeof v==='string'?v.trim().slice(0,256):'';
   let rows=[], running=null, lastGood=false, failed=null, lastSuccess=null, aliasCount=0;
   let decisionRevision=0, refreshQueued=false, decisionFailed=false;
+  const known=new Map();
   function report(message,error){
     const e=document.getElementById('kp-reg-list-status'); if(!e)return;
     e.textContent=message; e.style.color=error?'#a01919':'#256941'; e.dataset.state=error?'error':'ok';
@@ -28177,9 +28660,10 @@ document.addEventListener('DOMContentLoaded', function(){
       while(next<jobs.length){const i=next++;out[i]=await fn(jobs[i]);}
     }));return out;
   }
-  async function load(){
+  async function load(options){
     if(typeof currentUser==='undefined'||!currentUser)return {success:false,skipped:'not signed in'};
     if(running)return running;
+    if(options?.silent===true&&lastGood&&!failed&&Date.now()-lastSuccess<60000)return {success:true,skipped:'recent'};
     const readingRevision=decisionRevision;
     running=(async()=>{
       report('جارٍ تحديث قائمة الطلبات…',false);
@@ -28191,14 +28675,20 @@ document.addEventListener('DOMContentLoaded', function(){
         }));
         if(all.some(r=>r.status!=='fulfilled'))throw Error('folder unavailable: '+all.filter(r=>r.status==='rejected').map(r=>String(r.reason)).join('; '));
         const choices=all.flatMap(r=>r.value);
+        if(!known.size&&window.kpFast){const saved=await window.kpFast.names();for(const {f,id} of choices){const m=saved?.[f]?.[id];if(m?.n&&m?.t)known.set(keyFor(f,id),{id,folder:f,status:status(f),token:keyFor(f,id),name:m.n,timestamp:m.t,missing:false});}}
+        const learned=[];
         const next=await limited(choices,8,async({f,id})=>{
+          const had=known.get(keyFor(f,id)); if(had)return {...had};
           const prefix=f+'/'+encodeURIComponent(id)+'/';
           const meta=await read(prefix+'kpList.json');
           let name=text(meta?.name),timestamp=text(meta?.timestamp);
           if(!name)name=text(await read(prefix+'name.json'))||text(await read(prefix+'childName.json'));
           if(!timestamp)timestamp=text(await read(prefix+'timestamp.json'))||text(await read(prefix+'submittedAt.json'));
-          return {id,folder:f,status:status(f),token:keyFor(f,id),name,timestamp,missing:!name};
+          const row={id,folder:f,status:status(f),token:keyFor(f,id),name,timestamp,missing:!name};
+          if(name&&timestamp){known.set(row.token,{...row});learned.push(row);}
+          return row;
         });
+        if(learned.length&&window.kpFast)window.kpFast.saveNames(learned);
         if(readingRevision!==decisionRevision)return {success:false,skipped:'decision changed during refresh'};
         const safe=suppressDecidedAliases(next);rows=safe.visible;aliasCount=safe.count;lastGood=true;failed=null;lastSuccess=new Date();render();
         return {success:true,count:rows.length};
@@ -28256,7 +28746,7 @@ document.addEventListener('DOMContentLoaded', function(){
   window.kpRegistrationDecisionFailed=()=>{decisionFailed=true;render();};
   function syncList(options){
     if(options?.silent===false){decisionFailed=false;}
-    return load();
+    return load(options);
   }
   async function open(meta,button,action){
     button.disabled=true;
@@ -28294,6 +28784,53 @@ document.addEventListener('DOMContentLoaded', function(){
   if(toolbar){const n=document.createElement('p');n.id='kp-reg-list-status';n.setAttribute('role','status');n.setAttribute('aria-live','polite');toolbar.parentElement.after(n);}
   const diag=document.querySelector('button[onclick="diagnoseRegistrationSources()"]');if(diag)diag.style.display='none';
   render();
+})();
+</script>
+<script id="kp-fast-documents-20261227">
+/* Student documents are downloaded when a file is opened, not with the list. */
+(function(){
+  'use strict';
+  if (!window.kpFast) return;
+  document.addEventListener('DOMContentLoaded', function(){ setTimeout(function(){
+    var previousGo = window.go;
+    window.go = function(page){
+      var out = previousGo.apply(this, arguments);
+      if (page === 'forms' && typeof window.kpLoadStudentChangeRequests === 'function') window.kpLoadStudentChangeRequests();
+      return out;
+    };
+    try { go = window.go; } catch(_e) {}
+  }, 0); });
+  var view = window.viewStudentProfile;
+  if (typeof view === 'function') {
+    window.viewStudentProfile = function(){
+      var out = view.apply(this, arguments);
+      window.kpFast.showDocs(document.getElementById('mo-stu-profile-body'));
+      return out;
+    };
+    try { viewStudentProfile = window.viewStudentProfile; } catch(_e) {}
+  }
+  // merging keeps a copy of the old student for "undo": it must hold the old documents themselves
+  var merge = window.performApproveMerge;
+  if (typeof merge === 'function') {
+    window.performApproveMerge = async function(row, studentId){
+      var s = (students || []).find(function(x){ return String(x && x.id) === String(studentId); });
+      try { if (s) await window.kpFast.loadDocs(s); }
+      catch(e) { alert('تعذر تحميل مستندات الطالب الحالية، لذلك لم يتم الدمج. تحقق من الإنترنت ثم حاول مرة أخرى.'); return false; }
+      return merge.apply(this, arguments);
+    };
+    try { performApproveMerge = window.performApproveMerge; } catch(_e) {}
+  }
+  var print = window.printStudentFullFile;
+  if (typeof print === 'function') {
+    window.printStudentFullFile = async function(id){
+      var self = this, args = arguments, s = (students || []).find(function(x){ return x && x.id === id; });
+      if (!s) return print.apply(self, args);
+      if (typeof showSyncBadge === 'function') showSyncBadge('⏳ جاري تحميل مستندات الطالب للطباعة...');
+      try { return await window.kpFast.withDocs(s, function(){ return print.apply(self, args); }); }
+      catch(e) { alert('تعذر تحميل مستندات الطالب. تحقق من الإنترنت ثم حاول مرة أخرى.'); }
+    };
+    try { printStudentFullFile = window.printStudentFullFile; } catch(_e) {}
+  }
 })();
 </script>
 </body>
