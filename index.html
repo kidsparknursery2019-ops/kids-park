@@ -29437,6 +29437,166 @@ document.addEventListener('DOMContentLoaded', function(){
   setInterval(function(){var ok=false;try{ok=!!currentUser&&currentUser.role==='admin'}catch(e){}btn.style.display=ok?'block':'none';if(!ok&&box)box.style.display='none'},800);
 })();
 </script>
+<style id="kp-ui-test">
+/* 1: شريط حالة نحيف */
+#kp-sync-panel{padding:4px 10px!important;gap:8px!important;margin:0!important}
+#kp-sync-panel .kp-sync-card{padding:3px 10px!important;min-height:0!important;box-shadow:none!important}
+#kp-sync-panel .kp-sync-text{display:flex!important;gap:8px;align-items:baseline}
+/* 2: عناوين القائمة */
+.side .kp-head{font-size:12px;font-weight:900;color:#8a9a92;padding:10px 14px 2px}
+/* 3: البطاقات */
+#pg-dash .sg{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:12px!important}
+#pg-dash .sc{border-radius:14px!important;min-height:110px}
+#pg-dash .sc .sv{font-size:28px!important}
+/* 4: قراءة أسهل */
+.main{font-size:15px}
+.main small,.main .sl,.main .ss{color:#4d5f56!important;font-size:13px!important}
+/* 5: الجداول */
+.main table th{position:sticky;top:0;z-index:2;background:#eef7f1}
+.main table td{padding-top:11px!important;padding-bottom:11px!important}
+.main table tbody tr:hover td{background:#f2faf5}
+/* 6: الأدوات العائمة */
+#kp-dup-btn{left:14px!important;right:auto!important;bottom:110px!important}
+/* 7: الهاتف والتابلت */
+#kp-menu-btn{display:none}
+@media (max-width:900px){
+ #kp-menu-btn{display:block;position:fixed;top:10px;left:50%;z-index:10001;padding:10px 18px;border:0;border-radius:20px;background:#fff;color:#1e6b45;font-weight:900;box-shadow:0 2px 8px #0003}
+ .side{display:none!important}
+ body.kp-menu-open .side{display:block!important;position:fixed!important;top:60px;right:0;bottom:0;width:240px!important;overflow:auto;background:#fff;z-index:10000;box-shadow:-4px 0 14px #0003}
+ .main button{min-height:42px}
+ #pg-dash .sg{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+}
+/* مظهر جديد: شريط جانبي داكن، ترويسة بيضاء، بطاقات نظيفة */
+:root{--kpd:#12352a;--kpa:#1f9d6b;--kpl:#e6ebe9}
+body,.main{background:#f3f5f7!important}
+header,.hdr,.topbar{background:#fff!important;box-shadow:0 1px 0 var(--kpl)!important;border-bottom:0!important}
+header *:not(button):not(button *):not([class*=badge]),.hdr *:not(button):not(button *):not([class*=badge]),.topbar *:not(button):not(button *):not([class*=badge]){color:var(--kpd)!important}
+header button,.hdr button,.topbar button{background:#eef3f1!important;border:1px solid var(--kpl)!important;color:var(--kpd)!important}
+#kp-sync-panel{background:#f3f5f7!important;border:0!important;justify-content:flex-end!important;display:flex!important}
+#kp-sync-panel .kp-sync-card{flex:0 0 auto!important;border-radius:20px!important;background:#fff!important;border:1px solid var(--kpl)!important;font-size:12px}
+.side{background:var(--kpd)!important;border:0!important;width:230px!important;min-width:230px}
+.side .nav{color:#d5e6df!important;border-radius:10px!important;margin:3px 10px!important;padding:11px 14px!important;background:transparent!important;box-shadow:none!important;border:0!important;font-size:15px}
+.side .nav span:not([id$=badge]){color:inherit!important}
+.side .nav:hover{background:#ffffff14!important}
+.side .nav.on{background:var(--kpa)!important;color:#fff!important}
+.side .kp-head{color:#7fa596!important}
+.side .side-sep{background:#ffffff1f!important}
+.main .ph h1,.main .ph h2,.main h1,.main h2{color:var(--kpd)!important;font-size:24px!important}
+.main .card,#pg-dash .sc{background:#fff!important;border:1px solid var(--kpl)!important;border-radius:16px!important;box-shadow:0 2px 10px #0f2f220d!important}
+#pg-dash .sc{border-top-width:1px!important;border-inline-start:5px solid var(--kpa)!important;text-align:right}
+#pg-dash .sc:nth-child(2){border-inline-start-color:#e5a50a!important}
+#pg-dash .sc:nth-child(3),#pg-dash .sc:nth-child(5){border-inline-start-color:#e8712c!important}
+#pg-dash .sc .sv{color:var(--kpd)!important;font-size:32px!important;font-weight:900}
+.main .btn{border-radius:10px!important;box-shadow:none!important;padding:9px 16px}
+.main input,.main select,.main textarea{border-radius:10px!important;border:1px solid #d5dedb!important;min-height:40px;background:#fff!important}
+.main table{border-collapse:separate!important;border-spacing:0}
+.main table th{background:var(--kpd)!important;color:#fff!important;padding:12px!important}
+.main table tbody tr:nth-child(even) td{background:#f8faf9}
+.main table tbody tr:hover td{background:#e8f6ef!important}
+@media (max-width:900px){body.kp-menu-open .side{background:var(--kpd)!important}}
+</style>
+<script id="kp-ui-test-js">
+(function(){
+  [['students','الأطفال'],['finreport','المالية'],['forms','الإدارة']].forEach(function(x){
+    var n=document.querySelector('.side .nav[onclick="go(\'' + x[0] + '\')"]'); if(!n)return;
+    var h=document.createElement('div'); h.className='kp-head'; h.textContent=x[1]; n.parentNode.insertBefore(h,n);
+  });
+  var b=document.createElement('button'); b.id='kp-menu-btn'; b.type='button'; b.textContent='☰ القائمة'; document.body.appendChild(b);
+  document.addEventListener('click',function(e){
+    if(e.target===b) document.body.classList.toggle('kp-menu-open');
+    else if(e.target.closest&&e.target.closest('.side .nav')) document.body.classList.remove('kp-menu-open');
+  });
+})();
+</script>
+<script id="kp-salaries">
+(function(){
+  // KP: قائمة الموظفين وكشف الرواتب. يُحفظ في staffList و salaryLinks دون تغيير سجلات المصاريف
+  var staff={},links={},box,sel='',formSel='';
+  var $=function(i){return document.getElementById(i)};
+  var esc=function(v){return String(v==null?'':v).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+  var norm=function(v){return String(v||'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim()};
+  var url=function(p){return String(FB_URL).replace(/\/$/,'')+'/'+p+'.json'};
+  async function load(){staff=await (await fetch(url('staffList'),{cache:'no-store'})).json()||{};links=await (await fetch(url('salaryLinks'),{cache:'no-store'})).json()||{}}
+  async function put(path,v){var r=await fetch(url(path),{method:'PUT',body:JSON.stringify(v)});if(!r.ok){alert('لم يتم الحفظ');throw Error(r.status)}}
+  var btn='border:1px solid #cfded7;background:#fff;border-radius:8px;padding:6px 10px;cursor:pointer';
+  // قائمة منسدلة فيها الإضافة والإخفاء
+  function dropdown(host,get,set){
+    var open=false;
+    function draw(){
+      var ids=Object.keys(staff).sort(function(a,b){return staff[a].name.localeCompare(staff[b].name,'ar')});
+      var row=function(id){var s=staff[id];return '<div style="display:flex;gap:4px;margin:3px 0"><button type="button" data-pick="'+id+'" style="'+btn+';flex:1;text-align:right">'+esc(s.name)+'</button><button type="button" data-edit="'+id+'" style="'+btn+'" title="تعديل">✏️</button><button type="button" data-hide="'+id+'" style="'+btn+'">'+(s.hidden?'إظهار':'إخفاء')+'</button></div>'};
+      var hidden=ids.filter(function(i){return staff[i].hidden});
+      host.innerHTML='<button type="button" data-open style="'+btn+';width:100%;text-align:right">👤 '+esc(get()&&staff[get()]?staff[get()].name:'اختر الموظف')+' ▾</button>'+
+        (open?'<div style="border:1px solid #cfded7;border-radius:10px;padding:8px;background:#fff;color:#222;max-height:260px;overflow:auto">'+ids.filter(function(i){return !staff[i].hidden}).map(row).join('')+
+        (hidden.length?'<small>المخفيون</small>'+hidden.map(row).join(''):'')+'<button type="button" data-add style="'+btn+';width:100%;margin-top:6px;font-weight:800">➕ إضافة موظف</button></div>':'');
+    }
+    host.onclick=async function(ev){
+      var b=ev.target.closest('button');if(!b)return;ev.preventDefault();ev.stopPropagation();var d=b.dataset;
+      if('open' in d)open=!open;
+      else if(d.pick){set(d.pick);open=false}
+      else if(d.hide){staff[d.hide].hidden=!staff[d.hide].hidden;await put('staffList/'+d.hide,staff[d.hide])}
+      else if(d.edit||'add' in d){
+        var cur=d.edit?staff[d.edit]:{name:'',aliases:''},n=prompt('اسم الموظف',cur.name);if(!n||!n.trim())return;
+        var a=prompt('طرق كتابة أخرى في السجلات القديمة (افصل بينها بفاصلة)',cur.aliases||'');
+        var id=d.edit||'s'+Date.now();staff[id]={name:n.trim(),aliases:a||'',hidden:!!cur.hidden};await put('staffList/'+id,staff[id]);if(!d.edit){set(id);open=false}}
+      draw();
+    };
+    draw();
+  }
+  function matches(e){var l=links[e.id];if(l&&staff[l.staff])return [l.staff];var t=' '+norm(e.desc)+' ';
+    return Object.keys(staff).filter(function(id){return [staff[id].name].concat(String(staff[id].aliases||'').split(/[,،]/)).some(function(a){a=norm(a);return a&&(t.indexOf(' '+a+' ')>=0||t.indexOf(' ل'+a+' ')>=0)})})}
+  var rows=[];
+  function report(){
+    var from=$('kps-from').value,to=$('kps-to').value;
+    var sal=(expenses||[]).filter(function(e){return e&&e.cat==='رواتب'}).map(function(e){var l=links[e.id]||{};return{e:e,m:l.month||String(e.exp_date||e.date||'').slice(0,7),ids:matches(e)}})
+      .filter(function(r){return(!from||r.m>=from)&&(!to||r.m<=to)}).sort(function(a,b){return String(b.e.exp_date||b.e.date).localeCompare(String(a.e.exp_date||a.e.date))});
+    rows=sal.filter(function(r){return r.ids.length===1&&r.ids[0]===sel});
+    var other=sal.filter(function(r){return r.ids.length!==1});
+    var table=function(a){return '<table style="width:100%;border-collapse:collapse"><tr><th>شهر الراتب</th><th>تاريخ الدفع</th><th>المبلغ</th><th>الطريقة</th><th>البيان</th></tr>'+a.map(function(r){var e=r.e;return '<tr>'+[r.m,e.exp_date||e.date,e.amt,e.method,e.desc].map(function(v){return '<td style="border:1px solid #ddd;padding:6px">'+esc(v)+'</td>'}).join('')+'</tr>'}).join('')+'</table>'};
+    var total=rows.reduce(function(s,r){return s+(+r.e.amt||0)},0);
+    $('kps-out').innerHTML=(sel?'<h3>'+esc(staff[sel].name)+': '+rows.length+' دفعة، المجموع '+total.toLocaleString('en-US')+' د.إ</h3>'+table(rows):'<p>اختر موظفاً.</p>')+
+      '<details style="margin-top:16px"><summary>سجلات رواتب غير محددة أو فيها أكثر من اسم ('+other.length+') — غير محسوبة</summary>'+table(other)+'</details>';
+  }
+  async function openScreen(){
+    if(!box){box=document.createElement('div');box.setAttribute('dir','rtl');box.style.cssText='position:fixed;inset:0;z-index:100000;background:#fff;color:#222;overflow:auto;padding:20px';
+      box.innerHTML='<button id="kps-x" style="float:left;'+btn+'">✖ إغلاق</button><h2>💵 كشف رواتب الموظفين</h2><div id="kps-dd" style="max-width:340px"></div><p>من شهر <input type="month" id="kps-from"> إلى <input type="month" id="kps-to"> <button id="kps-csv" style="'+btn+'">تصدير Excel (CSV)</button> <button id="kps-print" style="'+btn+'">طباعة</button></p><div id="kps-out"></div>';
+      document.body.appendChild(box);$('kps-x').onclick=function(){box.style.display='none'};$('kps-from').onchange=$('kps-to').onchange=report;
+      $('kps-csv').onclick=function(){var t='\ufeffشهر,تاريخ,مبلغ,طريقة,بيان\n'+rows.map(function(r){var e=r.e;return [r.m,e.exp_date||e.date,e.amt,e.method,e.desc].map(function(v){v=String(v||'').replace(/^[=+\-@]/,"'$&");return '"'+v.replace(/"/g,'""')+'"'}).join(',')}).join('\n');
+        var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/csv'}));a.download='salaries.csv';a.click()};
+      $('kps-print').onclick=function(){var w=window.open('');w.document.write('<html dir="rtl"><meta charset="utf-8">'+$('kps-out').querySelector('h3').outerHTML+$('kps-out').querySelector('table').outerHTML);w.document.close();w.print()}}
+    box.style.display='block';await load();
+    try{await window.kpLoadSectionsForPage('dash')}catch(e){}
+    dropdown($('kps-dd'),function(){return sel},function(id){sel=id;setTimeout(report)});report();
+  }
+  // حقلا الموظف وشهر الراتب في نموذج المصروف
+  var field=document.createElement('div');field.style.cssText='margin:8px 0';
+  field.innerHTML='<label>الموظف</label><div></div><label>شهر الراتب</label><input type="month" id="kps-month" style="width:100%">';
+  var shown=false;
+  setInterval(async function(){
+    var admin=false;try{admin=currentUser.role==='admin'}catch(e){}
+    go.style.display=admin?'block':'none';
+    var cat=$('ne-cat');if(!cat)return;var want=admin&&cat.value==='رواتب'&&!!cat.offsetParent;
+    if(want&&!shown){shown=true;formSel='';var wrap=cat.closest('.fg')||cat.parentNode;wrap.parentNode.insertBefore(field,wrap.nextSibling);field.style.display='block';
+      await load();var id=null;try{id=editingExpId}catch(e){}var l=links[id];if(l)formSel=l.staff;
+      $('kps-month').value=(l&&l.month)||String($('ne-date').value).slice(0,7);
+      dropdown(field.children[1],function(){return formSel},function(v){formSel=v})}
+    else if(!want&&shown){shown=false;field.style.display='none'}
+  },500);
+  var save=window.saveExpense;
+  window.saveExpense=async function(){
+    var on=shown&&formSel,who=formSel,month=shown?$('kps-month').value:'',desc=$('ne-desc').value.trim(),amt=+$('ne-amt').value,editing=null;
+    try{editing=editingExpId}catch(e){}
+    var before=new Set((expenses||[]).map(function(e){return e.id}));
+    var out=await save.apply(this,arguments);
+    if(on){var e=(expenses||[]).find(function(x){return(editing!=null?x.id===editing:!before.has(x.id))&&x.desc===desc&&+x.amt===amt});
+      if(e){links[e.id]={staff:who,month:month};await put('salaryLinks/'+e.id,links[e.id])}}
+    return out;
+  };
+  var go=document.createElement('button');go.id='kps-open';go.textContent='💵 رواتب الموظفين';
+  go.style.cssText='position:fixed;left:14px;bottom:160px;z-index:9999;padding:10px 16px;border:0;border-radius:20px;background:#12352a;color:#fff;font-weight:800;cursor:pointer;display:none';
+  go.onclick=openScreen;document.body.appendChild(go);
+})();
+</script>
 </body>
 
 </html>
