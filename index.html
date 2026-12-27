@@ -19587,6 +19587,7 @@ const KP_FORM_EN = {
 
 // All available forms keyed by id
 const KP_FORMS = { 'ar-q1-l12': KP_FORM_AR, 'en-q1-l3': KP_FORM_EN };
+window.kpEvalApi = { forms: KP_FORMS, render: function(){ kpEvalRenderForm(); }, find: function(a,b,c,d){ return kpEvalFindExistingRecord(a,b,c,d); } };
 
 // Arabic form: Level 3, First Quarter --------------------------------
 // Same 5-domain × 3-skill structure as the English Level 3 form, but in
@@ -29432,8 +29433,9 @@ document.addEventListener('DOMContentLoaded', function(){
     if(window.kpLoadSectionsForPage)Promise.resolve(window.kpLoadSectionsForPage('dash')).then(function(){show(cur)}).catch(function(){});
   }
   var btn=document.createElement('button');btn.id='kp-dup-btn';btn.textContent='🔍 فحص التكرار';
-  btn.style.cssText='position:fixed;bottom:14px;right:14px;z-index:9999;padding:10px 16px;border:0;border-radius:20px;background:#2e8b57;color:#fff;font-weight:800;cursor:pointer;display:none';
-  btn.onclick=open;document.body.appendChild(btn);
+  btn.style.cssText='padding:8px 14px;margin:0 6px;border:1px solid #e6ebe9;border-radius:12px;background:#eef3f1;color:#12352a;font:800 13px inherit;cursor:pointer;white-space:nowrap;display:none';
+  btn.onclick=open;btn.type='button';
+  var time=document.querySelector('.hdr .hdr-time');if(time)time.parentNode.insertBefore(btn,time);else document.body.appendChild(btn);
   setInterval(function(){var ok=false;try{ok=!!currentUser&&currentUser.role==='admin'}catch(e){}btn.style.display=ok?'block':'none';if(!ok&&box)box.style.display='none'},800);
 })();
 </script>
@@ -29456,7 +29458,6 @@ document.addEventListener('DOMContentLoaded', function(){
 .main table td{padding-top:11px!important;padding-bottom:11px!important}
 .main table tbody tr:hover td{background:#f2faf5}
 /* 6: الأدوات العائمة */
-#kp-dup-btn{left:14px!important;right:auto!important;bottom:110px!important}
 /* 7: الهاتف والتابلت */
 #kp-menu-btn{display:none}
 @media (max-width:900px){
@@ -29506,6 +29507,65 @@ header button,.hdr button,.topbar button{background:#eef3f1!important;border:1px
     if(e.target===b) document.body.classList.toggle('kp-menu-open');
     else if(e.target.closest&&e.target.closest('.side .nav')) document.body.classList.remove('kp-menu-open');
   });
+})();
+</script>
+<script id="kp-quick-eval">
+(function(){
+  // KP: تقييم سريع. يعبّئ الاستمارة الحالية نفسها ويحفظ بدالتها، فتبقى قواعد الحفظ والاعتماد كما هي
+  var box,month=0,$=function(i){return document.getElementById(i)};
+  var esc=function(v){return String(v).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+  var radios=function(r){return [].slice.call(document.querySelectorAll('#eval-form-host input[name="eval-r-'+r+'-'+month+'"]'))};
+  var form=function(){return kpEvalApi.forms[$('eval-lang').value]||kpEvalApi.forms['ar-q1-l12']};
+  function done(id){try{var r=kpEvalApi.find(id,$('eval-quarter').value,$('eval-lang').value,$('eval-year').value);return !!(r&&r.submittedMonths&&r.submittedMonths[month])}catch(e){return false}}
+  function ids(){return [].slice.call($('eval-stu').options).filter(function(o){return o.value})}
+  function pick(id){$('eval-stu').value=id;kpEvalApi.render();draw()}
+  function sel(id){var e=$(id);return e?'<select data-src="'+id+'" style="padding:8px;border-radius:8px">'+[].map.call(e.options,function(o){return '<option value="'+esc(o.value)+'"'+(o.value===e.value?' selected':'')+'>'+esc(o.text)+'</option>'}).join('')+'</select>':''}
+  function draw(){
+    var cur=$('eval-stu').value,f=form(),list=ids(),row=0,filled=0,total=0,body='';
+    if(cur)f.groups.forEach(function(g){body+='<h3 style="margin:14px 0 6px;color:#1e6b45">'+esc(g.domain)+'</h3>';g.skills.forEach(function(t){row++;var rs=radios(row);if(!rs.length)return;total++;var on=rs.filter(function(x){return x.checked})[0];if(on)filled++;
+      body+='<div style="background:#fff;border-radius:12px;padding:10px;margin-bottom:8px"><div style="font-weight:700;margin-bottom:8px">'+esc(t)+'</div><div style="display:flex;gap:6px">'+[[2,'🟢 أتقن','#27ae60'],[1,'🟡 أتقن جزءاً','#e5a50a'],[0,'🔴 لم يتقن','#e74c3c']].map(function(b){var a=on&&+on.value===b[0];return '<button data-row="'+row+'" data-v="'+b[0]+'"'+(rs[0].disabled?' disabled':'')+' style="flex:1;padding:12px 4px;border-radius:10px;border:2px solid '+b[2]+';background:'+(a?b[2]:'#fff')+';color:'+(a?'#fff':'#222')+';font-weight:800">'+b[1]+'</button>'}).join('')+'</div></div>'})});
+    var y=box.scrollTop;
+    box.innerHTML='<div style="max-width:720px;margin:auto"><button data-a="close" style="float:left;padding:8px 14px">✖ إغلاق</button><h2>⚡ تقييم سريع</h2><div style="display:flex;gap:6px;flex-wrap:wrap">'+['eval-year','eval-cls','eval-quarter','eval-lang'].map(sel).join('')+'</div><div style="margin:10px 0">'+f.months.map(function(n,i){return '<button data-m="'+i+'" style="padding:9px 14px;margin-left:4px;border-radius:20px;border:0;background:'+(i===month?'#1f9d6b':'#dde5e1')+';color:'+(i===month?'#fff':'#222')+'">'+n+'</button>'}).join('')+'</div>'+
+      '<div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:8px">'+list.map(function(o){return '<button data-s="'+esc(o.value)+'" style="white-space:nowrap;padding:10px 14px;border-radius:20px;border:2px solid '+(o.value===cur?'#12352a':'#ccd6d1')+';background:'+(done(o.value)?'#d9f2e4':'#fff')+'">'+(done(o.value)?'✅ ':'')+esc(o.text)+'</button>'}).join('')+'</div>'+
+      (cur?(total?'<div style="margin:8px 0;font-weight:800">'+filled+' من '+total+' <button data-a="all" style="margin-right:10px;padding:8px 14px">✨ أكمل الفارغ بـ «أتقن»</button></div>'+body+'<button data-a="save" style="width:100%;padding:15px;border:0;border-radius:12px;background:#12352a;color:#fff;font-size:18px;font-weight:900">💾 حفظ والانتقال للتالي</button>':'<p>لا يمكن عرض الاستمارة. تأكدي من اختيار السنة والفصل.</p>'):'<p style="font-weight:700">اختاري اسم الطفل من الأعلى.</p>')+'</div>';
+    box.scrollTop=y;
+  }
+  function click(e){
+    var b=e.target.closest('button');if(!b)return;var d=b.dataset;
+    if(d.a==='close')box.style.display='none';
+    else if(d.m){month=+d.m;draw()}
+    else if(d.s){box.scrollTop=0;pick(d.s)}
+    else if(d.row){var r=radios(+d.row).filter(function(x){return x.value===d.v})[0];if(r){r.click();draw()}}
+    else if(d.a==='all'){form().groups.reduce(function(n,g){return n+g.skills.length},0);for(var i=1;i<=box.querySelectorAll('button[data-row]').length/3;i++){var rs=radios(i);if(rs.length&&!rs.some(function(x){return x.checked}))rs.forEach(function(x){if(x.value==='2')x.click()})}draw()}
+    else if(d.a==='save'){var id=$('eval-stu').value,keep=['eval-year','eval-cls','eval-quarter','eval-lang'].map(function(i){return [i,$(i).value]});
+      Promise.resolve(window.kpEvalSubmit()).then(function(){setTimeout(function(){
+        // التطبيق يفرّغ الاختيارات بعد الحفظ، فنعيدها
+        keep.forEach(function(k){var e=$(k[0]);if(e&&e.value!==k[1]){e.value=k[1];e.dispatchEvent(new Event('change',{bubbles:true}))}});
+        setTimeout(function(){if(!done(id)){pick(id);return}var n=ids().filter(function(o){return !done(o.value)})[0];box.scrollTop=0;pick(n?n.value:'')},200)},300)})}
+  }
+  function open(){
+    if(!box){box=document.createElement('div');box.id='kp-qe';box.setAttribute('dir','rtl');box.style.cssText='position:fixed;inset:0;z-index:100001;background:#f3f5f7;color:#222;overflow:auto;padding:16px';box.onclick=click;
+      box.onchange=function(e){var src=e.target.dataset.src;if(!src)return;$(src).value=e.target.value;$(src).dispatchEvent(new Event('change',{bubbles:true}));setTimeout(function(){kpEvalApi.render();draw()},60)};document.body.appendChild(box)}
+    ['eval-year','eval-quarter'].forEach(function(i){var e=$(i);if(e&&!e.value&&e.options.length>1){e.selectedIndex=1;e.dispatchEvent(new Event('change',{bubbles:true}))}});
+    box.style.display='block';draw();
+  }
+  setInterval(function(){var h=$('eval-form-host');if(!h||$('kp-qe-btn'))return;var b=document.createElement('button');b.id='kp-qe-btn';b.type='button';b.textContent='⚡ تقييم سريع';b.style.cssText='width:100%;padding:16px;margin:10px 0;border:0;border-radius:14px;background:#1f9d6b;color:#fff;font-size:18px;font-weight:900;cursor:pointer';b.onclick=open;h.parentNode.insertBefore(b,h)},800);
+})();
+</script>
+<script id="kp-quiet-backup">
+(function(){
+  // KP: بدل النافذة المنبثقة، زر هادئ في الشريط العلوي. لا يقطع العمل
+  window.kpAskBackupWithChanges=function(remoteSavedAt,lastBackedUp){
+    return new Promise(function(resolve){
+      var old=document.getElementById('kp-bk-btn');if(old)old.remove();
+      var t=Date.parse(lastBackedUp||''),days=isNaN(t)?null:Math.floor((Date.now()-t)/864e5),late=days===null||days>=7;
+      var b=document.createElement('button');b.id='kp-bk-btn';b.type='button';b.textContent='💾 نسخة احتياطية';
+      b.title=days===null?'لا توجد نسخة سابقة على هذا الجهاز':'آخر نسخة قبل '+days+' يوم';
+      b.style.cssText='padding:8px 14px;margin:0 6px;border-radius:12px;font:800 13px inherit;cursor:pointer;white-space:nowrap;border:1px solid '+(late?'#e5a50a':'#e6ebe9')+';background:'+(late?'#fff6dc':'#eef3f1')+';color:#12352a';
+      b.onclick=function(){b.remove();resolve(true)};
+      var time=document.querySelector('.hdr .hdr-time');if(time)time.parentNode.insertBefore(b,time);else document.body.appendChild(b);
+    });
+  };
 })();
 </script>
 </body>
