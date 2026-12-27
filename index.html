@@ -2070,7 +2070,7 @@ body.kp-evaluator #pg-eval{display:block!important}
     <!-- STUDENTS -->
     <div class="pg" id="pg-students">
       <div class="pt">👶 سجل الطلاب
-        <button class="btn btn-g" onclick="openAddStudent()">＋ إضافة طالب</button>
+        <div class="btn-group"><button class="btn btn-out" onclick="kpFam.open()">👨‍👩‍👧 العائلات</button><button class="btn btn-g" onclick="openAddStudent()">＋ إضافة طالب</button></div>
       </div>
       <div class="sbar">
         <input type="text" id="stu-search" placeholder="🔍 ابحث باسم الطالب أو ولي الأمر..." oninput="renderStudents()">
@@ -2763,6 +2763,7 @@ body.kp-evaluator #pg-eval{display:block!important}
         <input type="hidden" id="np-stuid">
       </div>
       <div class="fl" id="np-stuinfo" style="display:none;background:var(--gp);padding:6px 10px;border-radius:8px;font-size:12px;grid-column:1/-1"></div>
+      <div class="fl fgr kp-fam-box" id="kp-fam-box" style="display:none"></div>
       <div class="fl fgr"><label>ولي الأمر / الطالب *</label><input id="np-who" placeholder="والد/والدة الطفل..."></div>
       <div class="fl"><label>المبلغ (درهم) *</label><input id="np-amt" type="number" placeholder="0"></div>
       <div class="fl fgr"><label>كتابة المبلغ على السند (قابلة للتعديل)</label><input id="np-amtwords" placeholder="مثال: ألف وخمسمائة درهم"></div>
@@ -2778,6 +2779,7 @@ body.kp-evaluator #pg-eval{display:block!important}
       <div class="fl"><label>المستلم</label><input id="np-rcvr" placeholder="ربا / الإدارة..."></div>
       <div class="fl"><label>ملاحظات (تُطبع)</label><input id="np-note" placeholder=""></div>
       <div class="fl"><label>تاريخ انتهاء التسجيل</label><input id="np-sub-end" type="date"></div>
+      <div class="fl fgr" id="kp-end-help" style="display:none"></div>
       <div class="fl fgr"><label>🔒 ملاحظات داخلية (لا تُطبع - للموظفين فقط)</label><textarea id="np-internal" rows="2" placeholder="ملاحظات خاصة لا تظهر في السند المطبوع..." style="background:#fff8e1"></textarea></div>
     </div>
     <div class="mof">
@@ -2810,6 +2812,15 @@ body.kp-evaluator #pg-eval{display:block!important}
       <button class="btn btn-out" onclick="closeAll()">إلغاء</button>
       <button class="btn btn-r" id="exp-save-btn" onclick="saveExpense()">💾 حفظ المصروف</button>
     </div>
+  </div>
+</div>
+
+<!-- Families -->
+<div class="ov" id="mo-fam">
+  <div class="mo mo-lg">
+    <div class="mot">👨‍👩‍👧 العائلات والإخوة</div>
+    <div id="kp-fam-body"></div>
+    <div class="mof"><button class="btn btn-out" onclick="closeAll()">إغلاق</button></div>
   </div>
 </div>
 
@@ -5718,10 +5729,13 @@ function getStudentRegistrationExpiry(s){
   let latest = direct;
   if (Array.isArray(payments)) {
     payments.forEach(function(p){
-      if (!p || +p.stuId !== +s.id || !p.sub_end) return;
-      const d = normalizeDate(p.sub_end || '');
-      if (!d) return;
-      if (!latest || d > latest) latest = d;
+      if (!p) return;
+      window.kpFam.kidsOf(p).forEach(function(k){
+        if (+k.stuId !== +s.id || !k.sub_end) return;
+        const d = normalizeDate(k.sub_end || '');
+        if (!d) return;
+        if (!latest || d > latest) latest = d;
+      });
     });
   }
   return latest || '';
@@ -6323,6 +6337,7 @@ function scorePaymentStudentMatch(payment, student){
 
 function getPaymentMatchInfo(payment){
   if (!payment) return {status:'none', label:'—', score:0};
+  if (window.kpFam.isFamily(payment)) { const k = window.kpFam.familyKids(payment)[0]; return {status:'confirmed', student:{id:k.stuId, name:k.name||''}, label:'👨‍👩‍👧', score:100}; }
   if (!PAYMENT_MATCH_CACHE_STAMP) resetPaymentMatchCache();
 
   const paymentKey = [payment.id||'', payment.stuId||'', normalizeArabicName(payment.who||''), normalizeArabicName(payment.desc||'')].join('|');
@@ -6445,6 +6460,7 @@ async function unlinkPaymentMatch(paymentId){
 }
 
 function paymentMatchBadgeHTML(payment){
+  if (window.kpFam.isFamily(payment)) return window.kpFam.badge(payment);
   const info = getPaymentMatchInfo(payment);
   if (info.status === 'confirmed') return '<div style="display:inline-flex;align-items:center;gap:4px;padding:4px 8px;background:#eaf6ef;color:#1e6b3f;border-radius:999px;font-size:11px;font-weight:800">✅ #' + info.student.id + ' ' + info.student.name + '</div>';
   if (info.status === 'suggested' || info.status === 'suggested-strong') {
@@ -6501,7 +6517,7 @@ function openAddStudent(){
 function printStudentPayments(studentId) {
   const s = students.find(function(x){ return x.id === studentId; });
   if (!s) return;
-  const pays = payments.filter(function(p){ return p.stuId === studentId; })
+  const pays = window.kpFam.paymentsOf(studentId)
     .sort(function(a,b){ return (b.date||'').localeCompare(a.date||''); });
 
   const total = pays.reduce(function(sum, p){ return sum + (p.amt||0); }, 0);
@@ -6582,8 +6598,7 @@ function printStudentFullFile(studentId) {
   const s = students.find(function(x){ return x.id === studentId; });
   if (!s) return;
 
-  const pays = payments
-    .filter(function(p){ return p.stuId === studentId; })
+  const pays = window.kpFam.paymentsOf(studentId)
     .sort(function(a,b){ return normalizeDate(b.date||'').localeCompare(normalizeDate(a.date||'')); });
 
   const docs = [
@@ -6832,12 +6847,13 @@ function viewStudentProfile(id) {
     (s.accidentDetails ? '<div style="background:var(--yp);border-radius:8px;padding:10px;margin-bottom:10px;font-size:13px">🏥 <b>تفاصيل الحوادث / العمليات:</b> ' + s.accidentDetails + '</div>' : '') +
     (s.note || s.notes ? '<div style="background:var(--yp);border-radius:8px;padding:10px;margin-bottom:10px;font-size:13px">📝 ' + (s.note||s.notes) + '</div>' : '') +
     (s.sub_end ? '<div style="background:var(--gp);border-radius:8px;padding:10px;margin-bottom:10px;font-size:13px">📅 <b>تاريخ انتهاء الاشتراك:</b> ' + s.sub_end + '</div>' : '') +
+    window.kpFam.profileHtml(s) +
     '<div style="font-weight:700;color:var(--g1);margin:12px 0 8px;border-top:1.5px solid var(--border);padding-top:10px">💰 المدفوعات (' + (function(){
-      const pays = payments.filter(function(p){ return p.stuId === id; });
+      const pays = window.kpFam.paymentsOf(id);
       return pays.length + ' سند — إجمالي: ' + pays.reduce(function(s,p){return s+(p.amt||0);},0).toLocaleString() + ' د.إ';
     })() + ')<button class="btn btn-out btn-sm no-print" onclick="printStudentPayments(' + id + ')" style="float:left;margin-top:-3px">🖨 طباعة كشف المدفوعات</button></div>' +
     (function(){
-      const pays = payments.filter(function(p){ return p.stuId === id; }).sort(function(a,b){ return (b.date||'').localeCompare(a.date||''); });
+      const pays = window.kpFam.paymentsOf(id).sort(function(a,b){ return (b.date||'').localeCompare(a.date||''); });
       if (!pays.length) return '<div style="color:var(--muted);font-size:12px;margin-bottom:10px">لا توجد مدفوعات مسجلة لهذا الطالب. يمكن ربط المدفوعات بالطالب عبر رقمه في نموذج تسجيل الدفعة.</div>';
       return '<div style="max-height:180px;overflow-y:auto;margin-bottom:10px"><table class="tbl"><thead><tr><th>#</th><th>المبلغ</th><th>البيان</th><th>التاريخ</th></tr></thead><tbody>' +
         pays.map(function(p){
@@ -7122,6 +7138,7 @@ async function saveStudent(){
   } catch(_activityError) {}
   closeAll();renderStudents();renderDash();
   if(typeof renderPayments==='function') renderPayments(); if(typeof renderReceipts==='function') renderReceipts();
+  window.kpFam.refreshReminders();
   if (window.kpNotify) window.kpNotify('\u062a\u0645 \u062d\u0641\u0638 \u0628\u064a\u0627\u0646\u0627\u062a \u0627\u0644\u0637\u0627\u0644\u0628 ' + name + ' \u0639\u0644\u0649 Firebase \u0628\u0646\u062c\u0627\u062d.');
   else alert('\u062a\u0645 \u062d\u0641\u0638 \u0628\u064a\u0627\u0646\u0627\u062a \u0627\u0644\u0637\u0627\u0644\u0628 ' + name + ' \u0639\u0644\u0649 Firebase \u0628\u0646\u062c\u0627\u062d.');
 }
@@ -7857,7 +7874,7 @@ function renderPayments(){
     let matchCell = paymentMatchBadgeHTML(p);
     if (match.status === 'suggested' || match.status === 'suggested-strong') {
       matchCell += '<div style="margin-top:5px"><button class="btn btn-g btn-sm" onclick="approvePaymentMatch(' + p.id + ',' + match.student.id + ')">اعتماد</button></div>';
-    } else if (match.status === 'confirmed') {
+    } else if (match.status === 'confirmed' && !window.kpFam.isFamily(p)) {
       matchCell += '<div style="margin-top:5px"><button class="btn btn-out btn-sm" onclick="unlinkPaymentMatch(' + p.id + ')">فك الربط</button></div>';
     }
     return `
@@ -7869,7 +7886,7 @@ function renderPayments(){
       <td style="font-size:12px">${matchCell}</td>
       <td style="font-size:12px">${(p.internalNote || p.internal || p.internal_note) ? `<div style="padding:3px 8px;background:#fff8e1;border-right:3px solid #f39c12;border-radius:5px;color:#b8860b;font-weight:600">🔒 ${p.internalNote || p.internal || p.internal_note}</div>` : '<span style="color:#999">—</span>'}</td>
       <td><span class="b bgr">${p.type}</span></td>
-      <td>${p.method}</td><td>${p.date}</td><td>${p.sub_end ? formatDate(p.sub_end) : '—'}</td><td>${p.rcvr}</td>
+      <td>${p.method}</td><td>${p.date}</td><td>${window.kpFam.isFamily(p) ? window.kpFam.endCell(p) : (p.sub_end ? formatDate(p.sub_end) : '—')}</td><td>${p.rcvr}</td>
       <td style="display:flex;gap:5px"><button class="btn btn-out btn-sm" onclick="openReceiptDetail(${p.id})">🧾 سند</button><button class="btn btn-out btn-sm" onclick="openEditPay(${p.id})">✏️</button></td>
     </tr>`;
   }).join('');
@@ -7888,6 +7905,7 @@ function searchStudentForPay(query) {
     results.style.display = 'none';
     if (info) info.style.display = 'none';
     if (hidden) hidden.value = '';
+    window.kpFam.cleared();
     return;
   }
 
@@ -7944,7 +7962,8 @@ function selectStudentForPay(id) {
   // املأ ولي الأمر تلقائياً
   if (whoEl && !whoEl.value) whoEl.value = 'والد/والدة الطفل ' + s.name;
   const subEndEl = document.getElementById('np-sub-end');
-  if (subEndEl && !subEndEl.value) subEndEl.value = normalizeDate(s.sub_end || '');
+  if (subEndEl && !subEndEl.value) subEndEl.value = window.kpFam.startEnd(s);
+  window.kpFam.picked(s);
 }
 
 // للتوافق مع الكود القديم
@@ -7961,6 +7980,7 @@ async function openAddPay(){
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
+  window.kpFam.reset();
   const info = document.getElementById('np-stuinfo');
   if (info) info.style.display = 'none';
   const idEl = document.getElementById('np-id');
@@ -8015,6 +8035,7 @@ function openEditPay(id){
       else searchEl.value = '';
     } else searchEl.value = '';
   }
+  window.kpFam.load(p);
   document.getElementById('mo-pay-title').textContent = 'تعديل السند #' + id;
   document.getElementById('pay-del-btn').style.display = 'inline-flex';
   document.getElementById('pay-save-btn').textContent = '💾 حفظ التعديل';
@@ -8039,10 +8060,13 @@ async function deletePayment(){
   _safeSetSlim('kp_deleted_payments', deletedPayments);
   persistCoreDataToLocalStorage();
   closeAll(); renderPayments(); if(typeof renderReceipts==='function') renderReceipts(); renderDash(); if (typeof renderDeletedStudents==='function') renderDeletedStudents(); renderOtherDeletedItems();
+  window.kpFam.refreshReminders();
   await moveRecordToTrashRemoteAware({type:'payments', id:delId, deletedItem:deletedItem, activeArrayName:'payments', deletedArrayName:'deletedPayments', keyField:'id', label:'السند'});
 }
 
 async function savePayment(){
+  const family = window.kpFam.collect(); // سند واحد لأكثر من طفل
+  if (family && family.error) { alert(family.error); return; }
   const who = document.getElementById('np-who').value.trim();
   const amt = +document.getElementById('np-amt').value;
   const desc = document.getElementById('np-desc').value.trim();
@@ -8052,7 +8076,7 @@ async function savePayment(){
   if(!who || !amt || !desc){ alert('يرجى تعبئة الحقول المطلوبة'); return; }
 
   let savedPayment = null;
-  let savedStudent = null; // إذا انغير sub_end لطالب، نحفظه برضو
+  let savedStudents = []; // إذا انغير sub_end لطالب، نحفظه برضو
 
   if(editingPayId){
     const p = payments.find(function(x){ return x.id === editingPayId; });
@@ -8070,7 +8094,7 @@ async function savePayment(){
     p.internalNote = internalValue;
     p.amtWords = amtWordsValue || amtToWords(amt);
     p.stuId = parseInt((document.getElementById('np-stuid')||{}).value) || null;
-    if (p.stuId && p.sub_end) { const sp = students.find(function(x){ return x.id === p.stuId; }); if (sp) { sp.sub_end = p.sub_end; savedStudent = sp; } }
+    savedStudents = window.kpFam.apply(p, family);
 
     if (currentUser && currentUser.role === 'admin') {
       const requestedId = parseInt(idInput && idInput.value);
@@ -8087,9 +8111,10 @@ async function savePayment(){
     renderPayments();
     renderReceipts();
     renderDash();
+    window.kpFam.refreshReminders();
     // ✅ حفظ فردي
     await saveRecordRemoteAware({type:'payments', activeArrayName:'payments', record:savedPayment, keyField:'id', label:'السند'});
-    if (savedStudent) await saveRecordRemoteAware({type:'students', activeArrayName:'students', record:savedStudent, keyField:'id', label:'الطالب'});
+    for (const st of savedStudents) await saveRecordRemoteAware({type:'students', activeArrayName:'students', record:st, keyField:'id', label:'الطالب'});
     try { if (typeof window.kpSaveDashboardSummaryFromCurrentData === 'function') await window.kpSaveDashboardSummaryFromCurrentData(dashYear || new Date().getFullYear(), lastSavedAt); } catch(_summaryError) {}
     if (window.kpNotify) window.kpNotify('تم تعديل السند #' + savedPayment.id);
     else alert('✅ تم تعديل السند #' + savedPayment.id);
@@ -8124,7 +8149,7 @@ async function savePayment(){
       amtWords: amtWordsValue || amtToWords(amt),
       stuId: stuid
     };
-    if (p.stuId && p.sub_end) { const sp = students.find(function(x){ return x.id === p.stuId; }); if (sp) { sp.sub_end = p.sub_end; savedStudent = sp; } }
+    savedStudents = window.kpFam.apply(p, family);
     payments.push(p);
     savedPayment = p;
     refreshNextIds();
@@ -8133,9 +8158,10 @@ async function savePayment(){
     renderPayments();
     renderReceipts();
     renderDash();
+    window.kpFam.refreshReminders();
     // ✅ حفظ فردي
     await saveRecordRemoteAware({type:'payments', activeArrayName:'payments', record:savedPayment, keyField:'id', label:'السند'});
-    if (savedStudent) await saveRecordRemoteAware({type:'students', activeArrayName:'students', record:savedStudent, keyField:'id', label:'الطالب'});
+    for (const st of savedStudents) await saveRecordRemoteAware({type:'students', activeArrayName:'students', record:st, keyField:'id', label:'الطالب'});
     try { if (typeof window.kpSaveDashboardSummaryFromCurrentData === 'function') await window.kpSaveDashboardSummaryFromCurrentData(dashYear || new Date().getFullYear(), lastSavedAt); } catch(_summaryError) {}
     if (window.kpNotify) window.kpNotify((receiptWasAdjusted ? 'تم تحديث رقم السند تلقائياً ثم ' : '') + 'تم تسجيل الدفعة بنجاح (#' + savedPayment.id + ')');
     else alert('✅ تم تسجيل الدفعة بنجاح (#' + savedPayment.id + ')');
@@ -8294,7 +8320,7 @@ function renderReceipts(){
     let actionHtml = '';
     if (match.status === 'suggested' || match.status === 'suggested-strong') {
       actionHtml = '<button class="btn btn-g btn-sm" onclick="approvePaymentMatch(' + p.id + ',' + match.student.id + ')">✅ اعتماد الربط</button>';
-    } else if (match.status === 'confirmed') {
+    } else if (match.status === 'confirmed' && !window.kpFam.isFamily(p)) {
       actionHtml = '<button class="btn btn-out btn-sm" onclick="unlinkPaymentMatch(' + p.id + ')">فك الربط</button>';
     }
     return `
@@ -8323,7 +8349,9 @@ function openReceiptDetail(id){
   currentReceiptId=id;
   const info = getPaymentMatchInfo(p);
   let matchBox = '';
-  if (info.status === 'confirmed') {
+  if (window.kpFam.isFamily(p)) {
+    matchBox = '<div style="margin-bottom:12px">' + window.kpFam.badge(p) + '</div>';
+  } else if (info.status === 'confirmed') {
     matchBox = '<div style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:#eaf6ef;color:#1e6b3f;font-weight:700">✅ هذا السند مربوط بملف الطالب: #' + info.student.id + ' ' + info.student.name + '<button class="btn btn-out btn-sm" style="float:left" onclick="event.stopPropagation();unlinkPaymentMatch(' + p.id + ');openReceiptDetail(' + p.id + ')">فك الربط</button></div>';
   } else if (info.status === 'suggested' || info.status === 'suggested-strong') {
     matchBox = '<div style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:' + (info.status==='suggested-strong' ? '#e8f8f1' : '#fff8e1') + ';color:' + (info.status==='suggested-strong' ? '#13795b' : '#9a6700') + ';font-weight:700">' + (info.status==='suggested-strong' ? '🟢' : '🟡') + ' يوجد تطابق مقترح مع ملف الطالب: #' + info.student.id + ' ' + info.student.name + ' (' + info.score + '%)<button class="btn btn-g btn-sm" style="float:left" onclick="event.stopPropagation();approvePaymentMatch(' + p.id + ',' + info.student.id + ');openReceiptDetail(' + p.id + ')">اعتماد الربط</button></div>';
@@ -8387,6 +8415,7 @@ function buildReceiptShareMessage(p){
     '📋 *سند قبض رقم:* #' + p.id + '\n' +
     '━━━━━━━━━━━━━━\n' +
     '👤 *المستلم من:* ' + (p.who || '—') + '\n' +
+    window.kpFam.shareLines(p) +
     '💰 *المبلغ:* ' + (p.amt || 0).toLocaleString() + ' د.إ\n' +
     '📝 *البيان:* ' + (p.desc || '—') + '\n' +
     '📅 *التاريخ:* ' + (p.date || '—') + '\n' +
@@ -10798,6 +10827,7 @@ function buildReceiptHTML(p) {
         <td style="border:1px solid #000;padding:8px 14px;text-align:center;font-size:13px;font-weight:600">${p.desc||''}</td>
       </tr>
     </table>
+    ${window.kpFam.receiptRows(p)}
     <table style="width:100%;border-collapse:collapse;border:1px solid #000;margin-bottom:6px">
       <tr><td style="padding:5px 10px;font-weight:900;border-bottom:1px solid #000">ملاحظات &nbsp; Notes</td></tr>
       <tr><td style="padding:10px;min-height:22px">${p.note||''}</td></tr>
@@ -14189,10 +14219,8 @@ function openReminderReceipt(paymentId) {
 }
 
 function updateRegExpiryNotifications() {
-  const alerts = [];
-  const dismissedStudentAlerts = getDismissedStudentAlerts();
-  const studentList = Array.isArray(students) ? students : [];
-  const paymentList = Array.isArray(payments) ? payments : [];
+  // القواعد في kp-family-receipts-20261227: تذكير واحد لكل طفل، ويختفي بعد تسجيل دفعة أحدث
+  const alerts = window.kpFam.reminders(getDismissedStudentAlerts());
 
   function htmlEsc(v){
     try { if (typeof escapeHtml === 'function') return escapeHtml(v); } catch(_e) {}
@@ -14204,52 +14232,6 @@ function updateRegExpiryNotifications() {
       .replace(/'/g,'&#39;');
   }
   function attr(v){ return htmlEsc(v).replace(/`/g,'&#96;'); }
-
-  studentList.forEach(s => {
-    const regExpiry = getStudentRegistrationExpiry(s);
-    if (!regExpiry) return;
-    const days = getRenDays(regExpiry);
-    if (days === null || Number.isNaN(days)) return;
-    const alertKey = String((s && s.id) || '') + '|' + String(regExpiry || '');
-    if (dismissedStudentAlerts[alertKey]) return;
-    const linkedReminderPayment = findPaymentForStudentExpiryReminder(s, regExpiry);
-    const alertType = linkedReminderPayment ? 'payment' : 'student';
-    const alertId = linkedReminderPayment ? linkedReminderPayment.id : s.id;
-    const receiptSuffix = linkedReminderPayment ? ' (سند #' + linkedReminderPayment.id + ')' : '';
-    const alertIcon = linkedReminderPayment ? '💰' : '👶';
-    if (days < 0) {
-      alerts.push({ type:alertType, id:alertId, icon:alertIcon, title:s.name, sub:'انتهى تسجيله منذ ' + Math.abs(days) + ' يوم' + receiptSuffix, days, urgent:true, alertKey:alertKey, sub_end:regExpiry, studentId:s.id, paymentId:linkedReminderPayment ? linkedReminderPayment.id : '' });
-    } else if (days <= 7) {
-      alerts.push({ type:alertType, id:alertId, icon:alertIcon, title:s.name, sub:'ينتهي تسجيله خلال ' + days + ' يوم' + receiptSuffix, days, urgent:true, alertKey:alertKey, sub_end:regExpiry, studentId:s.id, paymentId:linkedReminderPayment ? linkedReminderPayment.id : '' });
-    }
-  });
-
-  // تنبيهات من تواريخ انتهاء التسجيل في المدفوعات (للدفعات غير المربوطة بطالب أو المربوطة)
-  const seenPayAlertKeys = new Set();
-  paymentList.forEach(function(p) {
-    if (!p || !p.sub_end) return;
-    const days = getRenDays(p.sub_end);
-    if (days === null || Number.isNaN(days)) return;
-    if (days > 7) return; // فقط 7 أيام وأقل
-
-    // إذا الدفعة مربوطة بطالب، الطالب سيظهر بالفعل من قسم الطلاب — تجنب التكرار
-    if (p.stuId) {
-      const s = studentList.find(function(x){ return normKey(x && x.id) === normKey(p.stuId); });
-      if (s && normalizeDate(getStudentRegistrationExpiry(s)) === normalizeDate(p.sub_end)) return;
-    }
-
-    const alertKey = 'pay|' + String(p.id) + '|' + String(p.sub_end);
-    if (dismissedStudentAlerts[alertKey]) return;
-    if (seenPayAlertKeys.has(alertKey)) return;
-    seenPayAlertKeys.add(alertKey);
-
-    const label = p.who ? p.who : ('سند #' + p.id);
-    if (days < 0) {
-      alerts.push({ type:'payment', id:p.id, icon:'💰', title:label, sub:'انتهى تسجيله منذ ' + Math.abs(days) + ' يوم (سند #' + p.id + ')', days, urgent:true, dismissible:true, alertKey:alertKey, sub_end:p.sub_end, paymentId:p.id, studentId:p.stuId || '' });
-    } else {
-      alerts.push({ type:'payment', id:p.id, icon:'💰', title:label, sub:'ينتهي تسجيله خلال ' + days + ' يوم (سند #' + p.id + ')', days, urgent:true, dismissible:true, alertKey:alertKey, sub_end:p.sub_end, paymentId:p.id, studentId:p.stuId || '' });
-    }
-  });
 
   alerts.sort((a,b) => a.days - b.days);
 
@@ -16455,6 +16437,7 @@ document.addEventListener('click', function(e) {
     try { if (typeof renderReceipts === 'function') renderReceipts(); } catch(_e){}
     try { if (typeof renderStudents === 'function') renderStudents(); } catch(_e){}
     try { if (typeof renderDash === 'function') renderDash(); } catch(_e){}
+    window.kpFam.refreshReminders();
   }
   function buildPaymentUpdate(payment, stuId, savedAt){
     var record = Object.assign({}, payment, {
@@ -19933,6 +19916,7 @@ input,select,textarea,button{max-width:100%}
     try { if (typeof renderReceipts === 'function') renderReceipts(); } catch(_e){}
     try { if (typeof renderStudents === 'function') renderStudents(); } catch(_e){}
     try { if (typeof renderDash === 'function') renderDash(); } catch(_e){}
+    window.kpFam.refreshReminders();
   }
   async function buildPaymentLinkPatch(payment, studentId, savedAt){
     var record = Object.assign({}, payment, {
@@ -29012,6 +28996,473 @@ document.addEventListener('DOMContentLoaded', function(){
     soon(200);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+</script>
+
+<!-- KP FAMILY RECEIPTS + SMART REGISTRATION REMINDER 2026-12-27 -->
+<style id="kp-family-style-20261227">
+.kp-fam-box{background:var(--gp);border:1.5px solid var(--border);border-radius:10px;padding:10px 12px;font-size:13px;gap:8px}
+.kp-fam-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.kp-fam-chip{border:1.5px dashed var(--g2);background:#fff;color:var(--g1);border-radius:999px;padding:5px 12px;font-family:inherit;font-size:12.5px;font-weight:800;cursor:pointer}
+.kp-fam-chip small{color:var(--muted);font-weight:600}
+.kp-fam-row{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;background:#fff;border:1px solid var(--border);border-radius:9px;padding:7px 9px}
+.kp-fam-row input{width:100%;min-width:0}
+.kp-fam-row .nm{grid-column:1/-1;padding-inline-end:40px;font-weight:800;overflow-wrap:anywhere}
+.kp-fam-row .kp-fam-x{position:absolute;top:6px;left:6px}
+.kp-fam-row .nm small{margin-inline-start:6px;color:var(--muted);font-weight:600}
+.kp-fam-row label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
+.kp-fam-x{border:none;background:var(--rp);color:var(--r1);border-radius:8px;height:32px;width:32px;font-size:15px;cursor:pointer;font-family:inherit}
+.kp-fam-total{display:flex;justify-content:space-between;font-weight:900;color:var(--g1);font-size:14px;padding:2px 4px}
+.kp-fam-find{position:relative}
+.kp-fam-find input{width:100%}
+.kp-fam-hits{background:#fff;border:1.5px solid var(--g2);border-radius:8px;margin-top:4px;max-height:180px;overflow-y:auto}
+.kp-fam-hits button{display:block;width:100%;text-align:right;border:none;border-bottom:1px solid #eee;background:#fff;padding:8px 10px;font-family:inherit;font-size:13px;cursor:pointer}
+.kp-fam-hits button:hover{background:#f0f9f4}
+.kp-fam-hits div{padding:9px 10px;color:var(--muted)}
+.kp-fam-card{border:1.5px solid var(--border);border-radius:11px;padding:11px 13px;margin-bottom:9px;background:#fff}
+.kp-fam-card .kids{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px}
+.kp-fam-card .kid{background:var(--gp);border-radius:999px;padding:4px 6px 4px 4px;font-size:13px;font-weight:700;padding-inline:12px 6px;display:inline-flex;align-items:center;gap:6px}
+.kp-fam-card .kid.plain{padding-inline:12px}
+.kp-fam-card .kid button{border:none;background:transparent;color:var(--r1);cursor:pointer;font-size:13px;padding:2px 5px}
+.kp-fam-h{font-weight:900;color:var(--g1);margin:14px 0 8px}
+.kp-fam-why{font-size:12px;color:var(--muted);margin-bottom:8px}
+#kp-end-help{font-size:12px;color:var(--muted);margin-top:-6px}
+#kp-end-help button{border:1px solid var(--g2);background:#fff;color:var(--g1);border-radius:7px;padding:4px 10px;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer}
+</style>
+<script id="kp-family-receipts-20261227">
+/*
+ One receipt for several children, families (students.familyId), and the rules
+ that decide which registration reminders are shown.
+ A family receipt is a normal payment plus familyKids:[{stuId,name,amt,sub_end}].
+ amt stays the full total; stuId and sub_end hold the first child's values.
+*/
+(function(){
+  'use strict';
+  if (window.kpFam) return;
+  var WINDOW_DAYS = 7;          // the reminder shows 7 days before the end date
+  var DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+  function el(id){ return document.getElementById(id); }
+  function esc(v){ return escapeHtml(v); }
+  function studentList(){ return Array.isArray(students) ? students.filter(Boolean) : []; }
+  function student(id){ var k = String(id); return studentList().find(function(s){ return String(s.id) === k; }) || null; }
+  function clean(d){ var n = normalizeDate(d || ''); return DATE.test(n) ? n : ''; }
+  function money(n){ return (+n || 0).toLocaleString(); }
+  function iso(d){ return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function addDays(d, n){ var p = d.split('-'); return iso(new Date(+p[0], +p[1] - 1, +p[2] + n)); }
+  function addMonths(d, n){
+    var p = d.split('-'), y = +p[0], m = +p[1] - 1 + n, last = new Date(y, m + 1, 0).getDate();
+    return iso(new Date(y, m, Math.min(+p[2], last)));
+  }
+  function today(){ return iso(new Date()); }
+
+  /* ---- reading a payment ---- */
+  function familyKids(p){
+    var k = p && p.familyKids;
+    if (k && !Array.isArray(k) && typeof k === 'object') k = Object.keys(k).map(function(i){ return k[i]; });
+    k = Array.isArray(k) ? k.filter(function(x){ return x && x.stuId != null && x.stuId !== ''; }) : [];
+    return k.length > 1 ? k : [];
+  }
+  function isFamily(p){ return familyKids(p).length > 1; }
+  function kidsOf(p){
+    var k = familyKids(p);
+    if (k.length) return k;
+    return p && p.stuId ? [{ stuId:p.stuId, amt:p.amt, sub_end:p.sub_end }] : [];
+  }
+  // payments of one child; from a family receipt only this child's share is counted
+  function paymentsOf(id){
+    var out = [], key = String(id);
+    (Array.isArray(payments) ? payments : []).forEach(function(p){
+      if (!p) return;
+      var fam = familyKids(p);
+      if (!fam.length) { if (p.stuId && String(p.stuId) === key) out.push(p); return; }
+      fam.forEach(function(k){
+        if (String(k.stuId) !== key) return;
+        out.push(Object.assign({}, p, { amt:+k.amt || 0, sub_end:k.sub_end || '', desc:(p.desc || '') + ' (سند عائلي مشترك)' }));
+      });
+    });
+    return out;
+  }
+  function kidName(k){ var s = student(k.stuId); return (s && s.name) || k.name || ('#' + k.stuId); }
+  function badge(p){
+    return '<div style="display:inline-flex;flex-wrap:wrap;gap:4px;padding:5px 10px;background:#eaf6ef;color:#1e6b3f;border-radius:12px;font-size:11px;font-weight:800">👨‍👩‍👧 سند عائلي: ' +
+      familyKids(p).map(function(k){ return '#' + esc(k.stuId) + ' ' + esc(kidName(k)); }).join(' + ') + '</div>';
+  }
+  function endCell(p){
+    var seen = {}, out = [];
+    familyKids(p).forEach(function(k){ var d = clean(k.sub_end); if (d && !seen[d]) { seen[d] = 1; out.push(formatDate(d)); } });
+    return out.join('<br>') || '—';
+  }
+  function receiptRows(p){
+    var k = familyKids(p);
+    if (!k.length) return '';
+    var td = 'border:1px solid #000;padding:5px 10px;text-align:center;font-weight:600';
+    return '<table style="width:100%;border-collapse:collapse;border:2px solid #000;margin-bottom:6px;font-size:12.5px"><tr style="background:#f9f9f9">' +
+      '<td style="' + td + '">اسم الطفل &nbsp; Child</td><td style="' + td + ';width:28%">المبلغ &nbsp; Amount</td></tr>' +
+      k.map(function(x){ return '<tr><td style="' + td + '">' + esc(kidName(x)) + '</td><td style="' + td + '">' + money(x.amt) + '</td></tr>'; }).join('') + '</table>';
+  }
+  function shareLines(p){
+    return familyKids(p).map(function(k){ return '👶 ' + kidName(k) + ': ' + money(k.amt) + ' د.إ\n'; }).join('');
+  }
+
+  /* ---- registration reminders ---- */
+  var TITLES = {}; 'والد والده الطفل الطفله الاطفال الطفلين الطالب الطالبه الطلاب ابو ام ولي امر الامر السيد السيده ابن بنت للطفل للطفله للطالب للطالبه'.split(' ').forEach(function(w){ TITLES[w] = 1; });
+  function words(v){ return normalizeArabicName(v).split(' ').filter(function(w){ return w && !TITLES[w]; }); }
+  function within(small, big){ var j = 0; for (var i = 0; i < big.length && j < small.length; i++) if (big[i] === small[j]) j++; return j === small.length; }
+  // an unlinked receipt belongs to a child only when exactly one child fits the written name
+  function nameFinder(){
+    var full = {}, first = {}, memo = {};
+    studentList().forEach(function(s){
+      var w = words(s.name); if (!w.length) return;
+      (full[w.join(' ')] = full[w.join(' ')] || []).push(s);
+      if (w.length > 1) (first[w[0]] = first[w[0]] || []).push({ s:s, w:w });
+    });
+    return function(who){
+      var w = words(who), key = w.join(' ');
+      if (memo[key] !== undefined) return memo[key];
+      var hit = w.length > 1 ? full[key] || (first[w[0]] || []).filter(function(x){ return within(x.w, w) || within(w, x.w); }).map(function(x){ return x.s; }) : [];
+      return memo[key] = { key:key, student: hit.length === 1 ? hit[0] : null };
+    };
+  }
+  function after(a, b){ return a.date !== b.date ? a.date > b.date : (+a.p.id || 0) > (+b.p.id || 0); }
+  function reminders(dismissed){
+    dismissed = dismissed || {};
+    var groups = {}, find = nameFinder(), limit = addDays(today(), 31), out = [];
+    studentList().forEach(function(s){ groups['s:' + s.id] = { s:s, title:s.name, end:clean(s.sub_end), items:[] }; });
+    function add(key, p, end, title){
+      var g = groups[key] = groups[key] || { s:null, title:title, end:'', items:[] };
+      end = clean(end);
+      g.items.push({ p:p, end:end, date:clean(p.date) });
+      if (end > g.end) g.end = end;
+    }
+    (Array.isArray(payments) ? payments : []).forEach(function(p){
+      if (!p) return;
+      var kids = kidsOf(p), label = p.who || ('سند #' + p.id);
+      if (kids.length) { kids.forEach(function(k){ add('s:' + k.stuId, p, k.sub_end, k.name || label); }); return; }
+      var m = find(p.who);
+      add(m.student ? 's:' + m.student.id : m.key ? 'w:' + m.key : 'p:' + p.id, p, p.sub_end, label);
+    });
+    Object.keys(groups).forEach(function(key){
+      var g = groups[key], end = g.end;
+      if (!end) return;
+      var same = g.items.filter(function(x){ return x.end === end; }).sort(function(a, b){ return after(a, b) ? 1 : -1; });
+      var from = same[0] || null, show = same[same.length - 1] || null, due = end, paid = null;
+      // a newer fee payment made when the reminder was due, but without a new end date
+      g.items.forEach(function(x){
+        var t = String(x.p.type || '').trim();
+        if (!x.date || x.date > limit || x.date < addDays(end, -WINDOW_DAYS) || t === 'مواصلات' || t === 'أخرى') return;
+        if (from && (x === from || !after(x, from))) return;
+        if (!paid || after(x, paid)) paid = x;
+      });
+      // it is counted as whole months from the old end date, so the reminder comes back when that month ends
+      if (paid) for (var n = 1; n < 240 && due <= addDays(paid.date, WINDOW_DAYS); n++) due = addMonths(end, n);
+      var days = getRenDays(due);
+      if (days === null || isNaN(days) || days > WINDOW_DAYS) return;
+      var pay = paid || show, id = g.s ? g.s.id : '';
+      var hidden = same.some(function(x){ return dismissed['pay|' + x.p.id + '|' + x.p.sub_end]; });
+      var alertKey = g.s ? id + '|' + due : 'pay|' + pay.p.id + '|' + due;
+      if (hidden || dismissed[alertKey] || (g.s && dismissed[id + '|' + end])) return;
+      var left = days < 0 ? 'منذ ' + Math.abs(days) + ' يوم' : 'خلال ' + days + ' يوم', ref = pay ? ' (سند #' + pay.p.id + ')' : '';
+      out.push({
+        type: pay ? 'payment' : 'student', id: pay ? pay.p.id : id, icon: pay ? '💰' : '👶', title: g.title || '', days: days, urgent: true,
+        sub: paid ? 'آخر دفعة ' + formatDate(paid.date) + ' بدون تاريخ انتهاء، والشهر المدفوع ' + (days < 0 ? 'انتهى ' : 'ينتهي ') + left + ref
+                  : (days < 0 ? 'انتهى تسجيله ' : 'ينتهي تسجيله ') + left + ref,
+        alertKey: alertKey, sub_end: due, studentId: id, paymentId: pay ? pay.p.id : ''
+      });
+    });
+    return out;
+  }
+  function refreshReminders(){ try { updateRegExpiryNotifications(); } catch(e) { console.warn('[KP family] reminders', e); } }
+
+  /* ---- who is a brother or sister ---- */
+  function phones(s){
+    var out = {};
+    [s.dph, s.mph, s.dadMob, s.momMob].forEach(function(v){
+      var d = String(v || '').replace(/[٠-٩]/g, function(c){ return '٠١٢٣٤٥٦٧٨٩'.indexOf(c); }).replace(/\D/g, '').slice(-9);
+      if (d.length === 9 && !/^(\d)\1+$/.test(d)) out[d] = 1;
+    });
+    return Object.keys(out);
+  }
+  function signs(s){
+    var out = phones(s).map(function(d){ return 'ph:' + d; }), dad = words(s.dad), mom = words(s.mom);
+    if (dad.length > 1 && mom.length > 1) out.push('nm:' + dad.join(' ') + '|' + mom.join(' '));
+    return out;
+  }
+  function signIndex(){
+    var idx = {};
+    studentList().filter(isActiveStudent).forEach(function(s){ signs(s).forEach(function(k){ (idx[k] = idx[k] || []).push(s); }); });
+    Object.keys(idx).forEach(function(k){ if (idx[k].length < 2 || idx[k].length > 6) delete idx[k]; });
+    return idx;
+  }
+  function sameChild(a, b){ return words(a.name).join(' ') === words(b.name).join(' '); }
+  function linked(s){ return s && s.familyId ? studentList().filter(function(x){ return x !== s && x.familyId === s.familyId && String(x.id) !== String(s.id); }) : []; }
+  function likely(s, idx){
+    var out = [], seen = {}; idx = idx || signIndex();
+    signs(s).forEach(function(k){ (idx[k] || []).forEach(function(x){
+      if (String(x.id) === String(s.id) || seen[x.id] || sameChild(x, s) || (s.familyId && x.familyId === s.familyId)) return;
+      seen[x.id] = 1; out.push(x);
+    }); });
+    return out;
+  }
+  // mark children as one family in memory; returns the student records that changed
+  function join(ids){
+    var list = ids.map(student).filter(Boolean), old = {}, id = '', changed = [];
+    list.forEach(function(s){ if (s.familyId) { old[s.familyId] = 1; id = id || s.familyId; } });
+    id = id || 'fam_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    studentList().forEach(function(s){ if ((list.indexOf(s) >= 0 || (s.familyId && old[s.familyId])) && s.familyId !== id) { s.familyId = id; changed.push(s); } });
+    return changed;
+  }
+  async function saveStudents(list){
+    var ok = true;
+    for (var i = 0; i < list.length; i++) {
+      try { if (await saveRecordRemoteAware({ type:'students', activeArrayName:'students', record:list[i], keyField:'id', label:'الطالب' }) === false) ok = false; }
+      catch(e) { ok = false; console.warn('[KP family] student not saved', e); }
+    }
+    try { persistCoreDataToLocalStorage(); } catch(_e) {}
+    return ok;
+  }
+
+  /* ---- search box used in both windows ---- */
+  function hits(q, skip){
+    q = String(q || '').trim().toLowerCase();
+    if (!q) return '';
+    var num = /^\d+$/.test(q), list = studentList().filter(function(s){
+      if (skip.indexOf(String(s.id)) >= 0) return false;
+      return num ? String(s.id).indexOf(q) === 0 : [s.name, s.nameEn, s.dad, s.mom].some(function(v){ return String(v || '').toLowerCase().indexOf(q) >= 0; });
+    }).slice(0, 8);
+    return '<div class="kp-fam-hits" style="padding:0">' + (list.map(function(s){
+      return '<button type="button" data-add="' + esc(s.id) + '"><b>#' + esc(s.id) + '</b> — ' + esc(s.name) + ' <small style="color:#888">' + esc(s.cls || '') + ' | 👨 ' + esc(s.dad || '—') + '</small></button>';
+    }).join('') || '<div>لا يوجد طالب مطابق</div>') + '</div>';
+  }
+
+  /* ---- payment window ---- */
+  var form = { kids:[], find:false, remember:true, auto:'', sum:0 };
+  function autoWho(){
+    var n = form.kids.map(kidName);
+    return n.length > 1 ? 'والد/والدة الأطفال ' + n.join(' و') : n.length ? 'والد/والدة الطفل ' + n[0] : '';
+  }
+  // near or past its end the old date is not copied into the new receipt
+  function startEnd(s){ var d = clean(getStudentRegistrationExpiry(s)); return d && getRenDays(d) > WINDOW_DAYS ? d : ''; }
+  function setWho(){
+    var w = el('np-who'), next = autoWho();
+    if (w && next && (!w.value.trim() || w.value.trim() === form.auto)) w.value = next;
+    form.auto = next;
+  }
+  function total(){ return form.kids.reduce(function(t, k){ return t + (+k.amt || 0); }, 0); }
+  function sync(){
+    var many = form.kids.length > 1, amt = el('np-amt'), wordsEl = el('np-amtwords'), search = el('np-stusearch'), end = el('np-sub-end');
+    if (many) {
+      var t = Math.round(total() * 100) / 100;
+      if (wordsEl && wordsEl.value.trim() && wordsEl.value.trim() === amtToWords(form.sum)) wordsEl.value = amtToWords(t);
+      form.sum = t;
+      if (amt) amt.value = t || '';
+      var line = el('kp-fam-sum'); if (line) line.textContent = money(t) + ' درهم';
+      if (search) search.value = '👨‍👩‍👧 سند عائلي (' + form.kids.length + ' أطفال)';
+      if (el('np-stuid')) el('np-stuid').value = form.kids[0].stuId;
+      if (el('np-stuinfo')) el('np-stuinfo').style.display = 'none';
+    }
+    if (amt) { amt.readOnly = many; amt.style.background = many ? '#f1f5f2' : ''; amt.title = many ? 'مجموع مبالغ الأطفال' : ''; }
+    if (search) search.disabled = many;
+    if (end) end.closest('.fl').style.display = many ? 'none' : '';
+  }
+  function draw(){
+    var box = el('kp-fam-box'); if (!box) return;
+    var many = form.kids.length > 1, picked = form.kids.map(function(k){ return String(k.stuId); });
+    box.style.display = form.kids.length ? '' : 'none';
+    if (form.kids.length) {
+      var idx = signIndex(), offer = [], seen = {};
+      form.kids.forEach(function(k){ var s = student(k.stuId); if (!s) return;
+        linked(s).filter(isActiveStudent).forEach(function(x){ if (!seen[x.id] && picked.indexOf(String(x.id)) < 0) { seen[x.id] = 1; offer.push([x, 'أخ/أخت']); } });
+        likely(s, idx).forEach(function(x){ if (!seen[x.id] && picked.indexOf(String(x.id)) < 0) { seen[x.id] = 1; offer.push([x, 'نفس ولي الأمر']); } });
+      });
+      var html = '';
+      if (many) {
+        html += form.kids.map(function(k, i){
+          var s = student(k.stuId);
+          return '<div class="kp-fam-row"><div class="nm">' + esc(kidName(k)) + '<small>#' + esc(k.stuId) + (s && s.cls ? ' · ' + esc(s.cls) : '') + '</small></div>' +
+            '<div><label>المبلغ (درهم) *</label><input type="number" min="0" step="any" data-kid="' + i + '" data-f="amt" value="' + esc(k.amt == null ? '' : k.amt) + '"></div>' +
+            '<div><label>انتهاء التسجيل</label><input type="date" data-kid="' + i + '" data-f="sub_end" value="' + esc(k.sub_end || '') + '"></div>' +
+            '<button type="button" class="kp-fam-x" data-del="' + i + '" title="إزالة من السند">✕</button></div>';
+        }).join('') + '<div class="kp-fam-total"><span>المجموع</span><span id="kp-fam-sum"></span></div>';
+      }
+      html += '<div class="kp-fam-chips">' + (offer.length ? '<b>👨‍👩‍👧 ضم إلى نفس السند:</b>' : '') + offer.map(function(o){
+        return '<button type="button" class="kp-fam-chip" data-add="' + esc(o[0].id) + '">＋ ' + esc(o[0].name) + ' <small>(' + o[1] + ')</small></button>';
+      }).join('') + '<button type="button" class="kp-fam-chip" data-find="1">🔍 طفل آخر</button></div>';
+      if (form.find) html += '<div class="kp-fam-find"><input type="text" id="kp-fam-q" placeholder="اسم الطفل أو رقمه..." autocomplete="off"><div id="kp-fam-hits"></div></div>';
+      if (many) {
+        var fams = form.kids.map(function(k){ var s = student(k.stuId); return s ? s.familyId || '' : ''; });
+        if (!fams[0] || fams.some(function(f){ return f !== fams[0]; })) html += '<label style="display:flex;gap:7px;align-items:center;cursor:pointer"><input type="checkbox" data-keep="1" style="width:auto"' + (form.remember ? ' checked' : '') + '> حفظهم كعائلة واحدة للمرات القادمة</label>';
+      }
+      box.innerHTML = html;
+    } else box.innerHTML = '';
+    sync(); help();
+  }
+  function endBase(id){
+    var s = student(id), cur = s ? clean(getStudentRegistrationExpiry(s)) : '', day = clean((el('np-date') || {}).value) || today();
+    return cur && cur >= addDays(day, -31) ? cur : day;
+  }
+  function help(){
+    var h = el('kp-end-help'); if (!h) return;
+    h.style.display = form.kids.length ? '' : 'none';
+    if (!form.kids.length) return;
+    var many = form.kids.length > 1;
+    (many ? el('kp-fam-box') : el('np-sub-end').closest('.fl')).after(h); // keep it next to the dates it changes
+    var s = student(form.kids[0].stuId), cur = s && !many ? clean(getStudentRegistrationExpiry(s)) : '';
+    h.innerHTML = '<div class="kp-fam-chips"><span>📅 ' + (many ? 'تجديد تاريخ كل الأطفال:' : (cur ? 'التسجيل الحالي ينتهي ' + formatDate(cur) + '. تجديد:' : 'تجديد:')) + '</span>' +
+      [[1, 'شهر'], [3, '3 أشهر'], [6, '6 أشهر'], [12, 'سنة']].map(function(m){ return '<button type="button" data-months="' + m[0] + '">+ ' + m[1] + '</button>'; }).join('') +
+      '</div><div>إذا تركت التاريخ فارغاً يُحسب القسط لشهر واحد في التذكير.</div>';
+  }
+  function add(id){
+    var s = student(id);
+    if (!s || form.kids.some(function(k){ return String(k.stuId) === String(s.id); })) return;
+    if (form.kids.length === 1) { form.kids[0].amt = (el('np-amt') || {}).value || ''; form.kids[0].sub_end = (el('np-sub-end') || {}).value || ''; form.sum = +form.kids[0].amt || 0; }
+    form.kids.push({ stuId:s.id, name:s.name || '', amt:'', sub_end:startEnd(s) });
+    form.find = false; setWho(); draw();
+  }
+  function drop(i){
+    var was = form.kids.length;
+    form.kids.splice(i, 1);
+    if (was > 1 && form.kids.length === 1) {
+      var k = form.kids[0], s = student(k.stuId);
+      if (el('np-amt')) el('np-amt').value = k.amt || '';
+      if (el('np-amtwords') && el('np-amtwords').value.trim() === amtToWords(form.sum)) el('np-amtwords').value = k.amt ? amtToWords(+k.amt) : '';
+      if (el('np-sub-end')) el('np-sub-end').value = k.sub_end || '';
+      if (el('np-stuid')) el('np-stuid').value = k.stuId;
+      if (el('np-stusearch')) el('np-stusearch').value = '#' + k.stuId + ' - ' + (s ? s.name : k.name || '');
+    }
+    setWho(); draw();
+  }
+  function reset(){ form = { kids:[], find:false, remember:true, auto:'', sum:0 }; if (el('np-stusearch')) el('np-stusearch').value = ''; draw(); }
+  function picked(s){ // a child was chosen in the usual search box
+    form.kids = [{ stuId:s.id, name:s.name || '', amt:'', sub_end:'' }]; form.find = false;
+    form.auto = autoWho(); draw();
+  }
+  function cleared(){ if (form.kids.length === 1) { form.kids = []; draw(); } }
+  function load(p){ // an existing receipt was opened for editing
+    form = { kids:[], find:false, remember:true, auto:'', sum:+p.amt || 0 };
+    form.kids = familyKids(p).map(function(k){ return { stuId:k.stuId, name:k.name || '', amt:k.amt, sub_end:clean(k.sub_end) }; });
+    if (!form.kids.length && p.stuId) { var s = student(p.stuId); form.kids = [{ stuId:p.stuId, name:s ? s.name : '', amt:'', sub_end:'' }]; }
+    form.auto = autoWho(); draw();
+  }
+  function collect(){
+    if (form.kids.length < 2) return null;
+    var bad = form.kids.find(function(k){ return k.amt === '' || k.amt == null || !(+k.amt >= 0); });
+    if (bad) return { error:'يرجى كتابة مبلغ ' + kidName(bad) };
+    return { kids: form.kids.map(function(k){ return { stuId:+k.stuId || k.stuId, name:kidName(k), amt:+k.amt, sub_end:k.sub_end || '' }; }), link: form.remember };
+  }
+  // put the children on the payment; returns the student records that must be saved too
+  function apply(p, fam){
+    if (!fam) {
+      if (p.familyKids) p.familyKids = null;
+      var one = p.stuId && p.sub_end ? student(p.stuId) : null;
+      if (one) { one.sub_end = p.sub_end; return [one]; }
+      return [];
+    }
+    p.familyKids = fam.kids; p.stuId = fam.kids[0].stuId; p.sub_end = fam.kids[0].sub_end;
+    var out = fam.link ? join(fam.kids.map(function(k){ return k.stuId; })) : [];
+    fam.kids.forEach(function(k){ var s = student(k.stuId); if (s && k.sub_end) { s.sub_end = k.sub_end; if (out.indexOf(s) < 0) out.push(s); } });
+    return out;
+  }
+
+  /* ---- families window ---- */
+  var win = { draft:[], q:'', busy:false };
+  function kidTag(s, extra){ return '<span class="kid' + (extra ? '' : ' plain') + '">' + esc(s.name) + ' <small style="color:var(--muted)">#' + esc(s.id) + (isActiveStudent(s) ? '' : ' · ترك') + '</small>' + (extra || '') + '</span>'; }
+  function guesses(){
+    var idx = signIndex(), group = {}, sets = [];
+    Object.keys(idx).forEach(function(k){
+      var ids = idx[k].map(function(s){ return String(s.id); }), into = null;
+      ids.forEach(function(id){ var g = group[id]; if (!g || g === into) return; if (!into) into = g; else { g.ids.forEach(function(x){ into.ids.push(x); group[x] = into; }); Object.assign(into.why, g.why); g.ids = []; } });
+      if (!into) sets.push(into = { ids:[], why:{} });
+      ids.forEach(function(id){ if (group[id] !== into) { group[id] = into; into.ids.push(id); } });
+      into.why[k.slice(0, 2) === 'ph' ? 'نفس رقم الهاتف' : 'نفس الأب والأم'] = 1;
+    });
+    return sets.map(function(g){ return { why:Object.keys(g.why).join('، '), list:g.ids.map(student).filter(Boolean) }; }).filter(function(g){
+      var names = {}, f = g.list[0] && g.list[0].familyId;
+      g.list.forEach(function(s){ names[words(s.name).join(' ')] = 1; });
+      return Object.keys(names).length > 1 && !(f && g.list.every(function(s){ return s.familyId === f; }));
+    });
+  }
+  function drawWindow(){
+    var body = el('kp-fam-body'); if (!body) return;
+    var fams = {};
+    studentList().forEach(function(s){ if (s.familyId) (fams[s.familyId] = fams[s.familyId] || []).push(s); });
+    var keys = Object.keys(fams).filter(function(k){ return fams[k].length > 1; }), maybe = guesses();
+    var html = '<div class="kp-fam-h" style="margin-top:0">➕ عائلة جديدة</div><div class="kp-fam-card">' +
+      (win.draft.length ? '<div class="kids">' + win.draft.map(student).filter(Boolean).map(function(s){ return kidTag(s, '<button type="button" data-undraft="' + esc(s.id) + '" title="إزالة">✕</button>'); }).join('') + '</div>' : '') +
+      '<div class="kp-fam-find"><input type="text" id="kp-fam-wq" placeholder="ابحث باسم الطفل أو رقمه لإضافته..." autocomplete="off" value="' + esc(win.q) + '" style="padding:9px 11px;border:1.5px solid var(--border);border-radius:8px;font-family:inherit;font-size:14px"><div id="kp-fam-whits">' + hits(win.q, win.draft) + '</div></div>' +
+      (win.draft.length > 1 ? '<div style="margin-top:9px"><button type="button" class="btn btn-g btn-sm" data-savedraft="1">💾 حفظ العائلة</button></div>' : '') + '</div>';
+    if (maybe.length) html += '<div class="kp-fam-h">🔎 إخوة محتملون (' + maybe.length + ')</div>' + maybe.map(function(g){
+      return '<div class="kp-fam-card"><div class="kids">' + g.list.map(function(s){ return kidTag(s); }).join('') + '</div><div class="kp-fam-why">' + g.why + '</div>' +
+        '<button type="button" class="btn btn-g btn-sm" data-link="' + esc(g.list.map(function(s){ return s.id; }).join(',')) + '">✅ نعم، عائلة واحدة</button></div>';
+    }).join('');
+    html += '<div class="kp-fam-h">👨‍👩‍👧 العائلات المسجلة (' + keys.length + ')</div>' + (keys.map(function(k){
+      return '<div class="kp-fam-card"><div class="kids">' + fams[k].map(function(s){ return kidTag(s, '<button type="button" data-out="' + esc(s.id) + '" title="إخراج من العائلة">✕</button>'); }).join('') + '</div>' +
+        '<div class="btn-group"><button type="button" class="btn btn-g btn-sm" data-pay="' + esc(k) + '">🧾 سند واحد للعائلة</button><button type="button" class="btn btn-out btn-sm" data-more="' + esc(k) + '">＋ طفل</button></div></div>';
+    }).join('') || '<div class="kp-fam-why">لا توجد عائلات مسجلة بعد.</div>');
+    body.innerHTML = html;
+  }
+  function open(){ win = { draft:[], q:'', busy:false }; closeAll(); drawWindow(); el('mo-fam').classList.add('on'); }
+  async function saveLinks(list){
+    if (win.busy || !list.length) return;
+    win.busy = true;
+    try {
+      var ok = await saveStudents(list);
+      if (window.kpNotify && ok) window.kpNotify('تم حفظ العائلة');
+    } finally { win.busy = false; win.draft = []; win.q = ''; drawWindow(); }
+  }
+  function payFamily(fid){
+    var list = studentList().filter(function(s){ return s.familyId === fid && isActiveStudent(s); });
+    if (!list.length) return;
+    closeAll(); openAddPay(); selectStudentForPay(list[0].id);
+    list.slice(1).forEach(function(s){ add(s.id); });
+  }
+  async function leave(id){
+    var s = student(id); if (!s || !s.familyId || win.busy) return;
+    if (!(await window.kpConfirmAsync(null, null, 'إخراج ' + s.name + ' من العائلة؟'))) return;
+    var rest = linked(s), list = [s];
+    s.familyId = '';
+    if (rest.length === 1) { rest[0].familyId = ''; list.push(rest[0]); }
+    saveLinks(list);
+  }
+  function profileHtml(s){
+    var fam = linked(s), maybe = likely(s);
+    if (!fam.length && !maybe.length) return '';
+    function names(l){ return l.map(function(x){ return '<a href="#" onclick="viewStudentProfile(' + (+x.id) + ');return false" style="color:var(--g1);font-weight:800">' + esc(x.name) + '</a>'; }).join('، '); }
+    return '<div style="background:var(--gp);border-radius:8px;padding:10px;margin-bottom:10px;font-size:13px">👨‍👩‍👧 ' +
+      (fam.length ? '<b>الإخوة:</b> ' + names(fam) : '') + (fam.length && maybe.length ? '<br>' : '') + (maybe.length ? '<b>إخوة محتملون:</b> ' + names(maybe) : '') +
+      ' <button type="button" class="btn btn-out btn-sm" onclick="kpFam.open()" style="margin-inline-start:8px">العائلات</button></div>';
+  }
+
+  /* ---- clicks and typing ---- */
+  document.addEventListener('click', function(ev){
+    var b = ev.target && ev.target.closest ? ev.target.closest('button') : null; if (!b) return;
+    var d = b.dataset;
+    if (b.closest('#kp-fam-box')) { if (d.add) add(d.add); else if (d.del) drop(+d.del); else if (d.find) { form.find = !form.find; draw(); if (form.find) el('kp-fam-q').focus(); } }
+    else if (b.closest('#kp-end-help') && d.months) {
+      if (form.kids.length > 1) { form.kids.forEach(function(k){ k.sub_end = addMonths(endBase(k.stuId), +d.months); }); draw(); }
+      else el('np-sub-end').value = addMonths(endBase(form.kids[0].stuId), +d.months);
+    }
+    else if (b.closest('#kp-fam-body')) {
+      if (d.add) { win.draft.push(String(d.add)); win.q = ''; drawWindow(); }
+      else if (d.undraft) { win.draft = win.draft.filter(function(x){ return x !== d.undraft; }); drawWindow(); }
+      else if (d.savedraft) saveLinks(join(win.draft));
+      else if (d.link) saveLinks(join(d.link.split(',')));
+      else if (d.out) leave(d.out);
+      else if (d.pay) payFamily(d.pay);
+      else if (d.more) { win.draft = studentList().filter(function(s){ return s.familyId === d.more; }).map(function(s){ return String(s.id); }); drawWindow(); el('kp-fam-wq').focus(); }
+    }
+  });
+  document.addEventListener('input', function(ev){
+    var t = ev.target; if (!t || !t.dataset) return;
+    if (t.dataset.kid !== undefined && form.kids[+t.dataset.kid]) { form.kids[+t.dataset.kid][t.dataset.f] = t.value; sync(); }
+    else if (t.dataset.keep) form.remember = t.checked;
+    else if (t.id === 'kp-fam-q') el('kp-fam-hits').innerHTML = hits(t.value, form.kids.map(function(k){ return String(k.stuId); }));
+    else if (t.id === 'kp-fam-wq') { win.q = t.value; el('kp-fam-whits').innerHTML = hits(win.q, win.draft); }
+  });
+
+  window.kpFam = { isFamily:isFamily, familyKids:familyKids, kidsOf:kidsOf, paymentsOf:paymentsOf, badge:badge, endCell:endCell, receiptRows:receiptRows, shareLines:shareLines,
+    reminders:reminders, refreshReminders:refreshReminders, startEnd:startEnd, reset:reset, picked:picked, cleared:cleared, load:load, collect:collect, apply:apply,
+    open:open, profileHtml:profileHtml, linked:linked, likely:likely };
 })();
 </script>
 </body>
