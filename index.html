@@ -2098,6 +2098,7 @@ body.kp-evaluator #pg-eval{display:block!important}
         <button class="btn btn-out btn-sm" onclick="exportStudentsSelectedReport('doc')">Word</button>
         <button class="btn btn-out btn-sm" onclick="pdfStudentsSelectedReport()" title="تصدير PDF حسب القائمة المختارة">📄 PDF</button>
       </div>
+      <div class="card" id="kp-left-box" style="display:none"></div>
       <div class="card">
         <div class="ct"><span id="stu-count">الطلاب</span></div>
         <div class="tw stu-table-wrap"><table id="stu-table" class="kp-students-table">
@@ -5778,6 +5779,7 @@ async function setStudentOperationalStatus(id, status){
     s.leftBy = currentUser ? currentUser.name : 'نظام';
   } else {
     delete s.leftAt; delete s.leftBy;
+    s.leftCheckedAt = new Date().toISOString().slice(0,10); // لا يُقترح كترك مرة أخرى مباشرة بعد إرجاعه
   }
   s.updatedAt = new Date().toISOString();
   persistCoreDataToLocalStorage();
@@ -5799,6 +5801,7 @@ function renderStudents(){
   let f=students.filter(s=>(!q||String(s.name||'').includes(q)||String(getStudentEnglishDisplayName(s)||'').toLowerCase().includes(q)||String(s.dad||'').includes(q)||String(s.mom||'').includes(q)||String(s.dadEmail||'').toLowerCase().includes(q)||String(s.momEmail||'').toLowerCase().includes(q)||String(getStudentIdentity(s)||'').includes(q)||String(s.internalNote||'').includes(q))&&(!cls||s.cls===cls)&&(!gen||s.gen===gen)&&(statusFilter==='all'||(statusFilter==='left'?!isActiveStudent(s):isActiveStudent(s)))).map(function(s){
     return Object.assign({}, s, { healthSummary: getStudentHealthSummary(s), studentStatus: getStudentOperationalStatus(s), parentEmail: [s.dadEmail, s.momEmail].filter(function(v){ return String(v||'').trim(); }).join(' / ') });
   });
+  window.kpFam.drawLeft();
   if (tableSortState['stu-table']) f = applyTableSort('stu-table', f);
   else f = f.slice().sort(function(a,b){ return (Number(a.id) || 0) - (Number(b.id) || 0); });
   const stuTheadEl = document.getElementById('stu-thead');
@@ -7105,7 +7108,7 @@ async function saveStudent(){
     }
   } else {
     const safeStudentId = await getSafeNextStudentIdRemoteAware();
-    savedRecord = {id:safeStudentId,...data};
+    savedRecord = {id:safeStudentId,...data,createdAt:new Date().toISOString()};
     students.push(savedRecord);
     nextStuId = getSafeNextStudentId();
   }
@@ -29026,6 +29029,16 @@ document.addEventListener('DOMContentLoaded', function(){
 .kp-fam-card .kid button{border:none;background:transparent;color:var(--r1);cursor:pointer;font-size:13px;padding:2px 5px}
 .kp-fam-h{font-weight:900;color:var(--g1);margin:14px 0 8px}
 .kp-fam-why{font-size:12px;color:var(--muted);margin-bottom:8px}
+.kp-left-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#kp-left-box{border:1.5px solid var(--y2);background:var(--yp)}
+.kp-left-list{max-height:430px;overflow-y:auto}
+.kp-left-row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid var(--border);border-radius:10px;padding:9px 12px;margin-top:7px}
+.kp-left-row label{display:flex;gap:10px;align-items:flex-start;cursor:pointer;flex:1 1 260px;min-width:0}
+.kp-left-row input{width:18px;height:18px;margin-top:3px;flex:none}
+.kp-left-row small{color:var(--muted)}
+.kp-left-row .ln{display:block;margin-top:2px;font-size:12px}
+.kp-left-row .hint{color:#8a5a00;font-weight:700}
+.kp-left-warn{background:#fff;border:1px solid var(--y1);border-radius:9px;padding:8px 11px;font-size:12.5px;font-weight:700;color:#8a5a00;margin-bottom:4px}
 #kp-end-help{font-size:12px;color:var(--muted);margin-top:-6px}
 #kp-end-help button{border:1px solid var(--g2);background:#fff;color:var(--g1);border-radius:7px;padding:4px 10px;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer}
 </style>
@@ -29121,7 +29134,7 @@ document.addEventListener('DOMContentLoaded', function(){
       var w = words(who), key = w.join(' ');
       if (memo[key] !== undefined) return memo[key];
       var hit = w.length > 1 ? full[key] || (first[w[0]] || []).filter(function(x){ return within(x.w, w) || within(w, x.w); }).map(function(x){ return x.s; }) : [];
-      return memo[key] = { key:key, student: hit.length === 1 ? hit[0] : null };
+      return memo[key] = { key:key, student: hit.length === 1 ? hit[0] : null, all:hit };
     };
   }
   function after(a, b){ return a.date !== b.date ? a.date > b.date : (+a.p.id || 0) > (+b.p.id || 0); }
@@ -29144,7 +29157,7 @@ document.addEventListener('DOMContentLoaded', function(){
     });
     Object.keys(groups).forEach(function(key){
       var g = groups[key], end = g.end;
-      if (!end) return;
+      if (!end || (g.s && !isActiveStudent(g.s))) return; // no reminder for a child who left
       var same = g.items.filter(function(x){ return x.end === end; }).sort(function(a, b){ return after(a, b) ? 1 : -1; });
       var from = same[0] || null, show = same[same.length - 1] || null, due = end, paid = null;
       // a newer fee payment made when the reminder was due, but without a new end date
@@ -29433,6 +29446,104 @@ document.addEventListener('DOMContentLoaded', function(){
       ' <button type="button" class="btn btn-out btn-sm" onclick="kpFam.open()" style="margin-inline-start:8px">العائلات</button></div>';
   }
 
+  /* ---- children with no payment for a long time (students page) ---- */
+  var LEFT_DAYS = 60, SEEN_DAYS = 14, ready = false;
+  var leftUi = { open:false, picked:{}, busy:'' };
+  // the page starts with old built-in payments, so nothing is suggested before the real ones have arrived
+  var applied = window.kpCloudSectionsApplied;
+  window.kpCloudSectionsApplied = function(names){
+    var r = applied ? applied.apply(this, arguments) : undefined;
+    if (!ready && names && names.indexOf('payments') >= 0) { ready = true; drawLeft(); }
+    return r;
+  };
+  function daysAgo(d){ return -getRenDays(d); }
+  function unpaid(){
+    var last = {}, find = nameFinder(), from = addDays(today(), -LEFT_DAYS), maybe = {}, loose = 0;
+    function paid(id, p, date){ if (!last[id] || date > last[id].date) last[id] = { date:date, id:p.id }; }
+    (Array.isArray(payments) ? payments : []).forEach(function(p){
+      var date = p ? clean(p.date) : ''; if (!date) return;
+      var kids = kidsOf(p);
+      if (kids.length) { kids.forEach(function(k){ paid(k.stuId, p, date); }); return; }
+      var m = find(p.who);
+      if (m.all.length) { m.all.forEach(function(s){ paid(s.id, p, date); }); return; } // same name twice: nobody is accused
+      if (date < from) return;
+      loose++;
+      var guess = getPaymentMatchInfo(p);
+      if (guess && guess.student) maybe[guess.student.id] = p.id;
+    });
+    var seen = {};
+    try { Object.keys(attLog || {}).forEach(function(k){ var i = k.indexOf('_'), d = k.slice(0, i), id = k.slice(i + 1); if (attLog[k] === 'present' && (!seen[id] || d > seen[id])) seen[id] = d; }); } catch(_e) {}
+    var list = studentList().filter(isActiveStudent).map(function(s){
+      var l = last[s.id] || null, added = clean(String(s.createdAt || s.approvedAt || '').slice(0, 10)), kept = clean(s.leftCheckedAt), end = clean(getStudentRegistrationExpiry(s));
+      if (l ? daysAgo(l.date) <= LEFT_DAYS : added && daysAgo(added) <= LEFT_DAYS) return null;
+      if (end && getRenDays(end) >= 0) return null;          // paid ahead
+      if (kept && daysAgo(kept) <= LEFT_DAYS) return null;   // staff said the child is still here
+      return { s:s, last:l, end:end, maybe:maybe[s.id] || '', seen:seen[s.id] && daysAgo(seen[s.id]) <= SEEN_DAYS ? seen[s.id] : '' };
+    }).filter(Boolean).sort(function(a, b){ return !a.last !== !b.last ? (a.last ? -1 : 1) : a.last && a.last.date !== b.last.date ? (a.last.date < b.last.date ? -1 : 1) : a.s.id - b.s.id; });
+    return { list:list, loose:loose };
+  }
+  function drawLeft(){
+    var box = el('kp-left-box'); if (!box) return;
+    var r = ready ? unpaid() : { list:[] }, n = r.list.length;
+    box.style.display = n ? '' : 'none';
+    if (!n) { box.innerHTML = ''; return; }
+    var ids = {}; r.list.forEach(function(x){ ids[x.s.id] = 1; });
+    Object.keys(leftUi.picked).forEach(function(id){ if (!ids[id]) delete leftUi.picked[id]; });
+    var count = Object.keys(leftUi.picked).length, off = leftUi.busy ? ' disabled' : '';
+    var html = '<div class="kp-left-top"><div><b>🚪 هل ترك هؤلاء الحضانة؟ (' + n + ')</b><div class="kp-fam-why" style="margin:2px 0 0">أطفال بلا أي دفعة منذ أكثر من ' + LEFT_DAYS + ' يوماً</div></div>' +
+      '<button type="button" class="btn btn-out btn-sm" data-toggle="1">' + (leftUi.open ? 'إغلاق' : 'مراجعة') + '</button></div>';
+    if (leftUi.open) {
+      html += '<div class="kp-fam-why" style="margin-top:8px">من دُفع له مقدماً وتسجيله ما زال سارياً لا يظهر هنا. لا يتغير شيء قبل موافقتك.</div>' +
+        (r.loose ? '<div class="kp-left-warn">⚠️ يوجد ' + r.loose + ' سند في آخر ' + LEFT_DAYS + ' يوماً غير مربوط بأي طالب. اربطها من صفحة المدفوعات أولاً حتى لا يظهر طفل دفع فعلاً.</div>' : '') +
+        '<div class="kp-left-list">' + r.list.map(function(x){
+          var s = x.s, phone = s.dph || s.mph || '';
+          return '<div class="kp-left-row"><label><input type="checkbox" data-pick="' + esc(s.id) + '"' + (leftUi.picked[s.id] ? ' checked' : '') + off + '><span><b>' + esc(s.name) + '</b> <small>#' + esc(s.id) + (s.cls ? ' · ' + esc(s.cls) : '') + '</small>' +
+            '<small class="ln">' + (x.last ? 'آخر دفعة ' + formatDate(x.last.date) + ' (سند #' + esc(x.last.id) + ') — منذ ' + daysAgo(x.last.date) + ' يوم' : 'لا توجد له أي دفعة مسجلة') +
+            (x.end ? ' · انتهى تسجيله ' + formatDate(x.end) : '') + (phone ? ' · <span dir="ltr">' + esc(phone) + '</span>' : '') + '</small>' +
+            (x.maybe ? '<small class="ln hint">⚠️ قد يكون السند #' + esc(x.maybe) + ' له، وهو غير مربوط</small>' : '') +
+            (x.seen ? '<small class="ln hint">✅ سُجل حاضراً في ' + formatDate(x.seen) + '</small>' : '') + '</span></label>' +
+            '<div class="btn-group"><button type="button" class="btn btn-out btn-sm" data-view="' + esc(s.id) + '"' + off + '>👁 الملف</button><button type="button" class="btn btn-g btn-sm" data-stay="' + esc(s.id) + '"' + off + '>ما زال موجوداً</button></div></div>';
+        }).join('') + '</div>' +
+        '<div class="btn-group" style="margin-top:10px"><button type="button" class="btn btn-out btn-sm" data-all="1"' + off + '>' + (count === n ? 'إلغاء التحديد' : 'تحديد الكل') + '</button>' +
+        '<button type="button" class="btn btn-r btn-sm" data-leave="1"' + (count && !leftUi.busy ? '' : ' disabled style="opacity:.55"') + '>' + (leftUi.busy || '🚪 وضع المحددين كترك (' + count + ')') + '</button></div>';
+    }
+    var list = box.querySelector('.kp-left-list'), top = list ? list.scrollTop : 0;
+    box.innerHTML = html;
+    if (top && (list = box.querySelector('.kp-left-list'))) list.scrollTop = top; // stay at the same child after a tick
+  }
+  // change some fields of one student and save; the change is undone here if Firebase refuses it
+  async function changeStudent(id, fields){
+    var s = student(id); if (!s) return false;
+    var old = {}; Object.keys(fields).forEach(function(k){ old[k] = s[k]; s[k] = fields[k]; });
+    if (await saveStudents([s])) return true;
+    s = student(id) || s;
+    Object.keys(old).forEach(function(k){ if (old[k] === undefined) delete s[k]; else s[k] = old[k]; });
+    try { persistCoreDataToLocalStorage(); } catch(_e) {}
+    return false;
+  }
+  function afterLeft(){ resetPaymentMatchCache(); renderStudents(); renderDash(); refreshReminders(); }
+  async function markLeft(){
+    var ids = Object.keys(leftUi.picked); if (!ids.length || leftUi.busy) return;
+    leftUi.busy = '...';
+    try {
+      var names = ids.map(function(id){ return kidName({ stuId:id }); });
+      if (!(await window.kpConfirmAsync(null, null, 'وضع ' + ids.length + ' طفل كترك؟\n' + names.slice(0, 15).join('، ') + (names.length > 15 ? ' و' + (names.length - 15) + ' آخرين' : '') + '\nملفاتهم ومدفوعاتهم تبقى محفوظة، ويمكن إرجاعهم من قائمة «الطلاب الذين تركوا».'))) return;
+      var done = 0, failed = [];
+      for (var i = 0; i < ids.length; i++) {
+        leftUi.busy = 'جاري الحفظ ' + (i + 1) + ' من ' + ids.length; drawLeft();
+        if (await changeStudent(ids[i], { studentStatus:'left', enrollmentStatus:'left', left:true, leftAt:new Date().toISOString(), leftBy:currentUser ? currentUser.name : 'نظام', updatedAt:new Date().toISOString() })) { done++; delete leftUi.picked[ids[i]]; }
+        else failed.push(names[i]);
+      }
+      if (failed.length) alert('لم يتم حفظ: ' + failed.join('، '));
+      if (done && window.kpNotify) window.kpNotify('تم وضع ' + done + ' طفل كترك');
+    } finally { leftUi.busy = ''; afterLeft(); }
+  }
+  async function stay(id){
+    if (leftUi.busy) return;
+    leftUi.busy = 'جاري الحفظ'; drawLeft();
+    try { await changeStudent(id, { leftCheckedAt:today() }); } finally { leftUi.busy = ''; drawLeft(); }
+  }
+
   /* ---- clicks and typing ---- */
   document.addEventListener('click', function(ev){
     var b = ev.target && ev.target.closest ? ev.target.closest('button') : null; if (!b) return;
@@ -29441,6 +29552,13 @@ document.addEventListener('DOMContentLoaded', function(){
     else if (b.closest('#kp-end-help') && d.months) {
       if (form.kids.length > 1) { form.kids.forEach(function(k){ k.sub_end = addMonths(endBase(k.stuId), +d.months); }); draw(); }
       else el('np-sub-end').value = addMonths(endBase(form.kids[0].stuId), +d.months);
+    }
+    else if (b.closest('#kp-left-box')) {
+      if (d.toggle) { leftUi.open = !leftUi.open; drawLeft(); }
+      else if (d.view) viewStudentProfile(+d.view);
+      else if (d.stay) stay(d.stay);
+      else if (d.leave) markLeft();
+      else if (d.all) { var all = Array.prototype.map.call(document.querySelectorAll('#kp-left-box [data-pick]'), function(c){ return c.dataset.pick; }), full = all.every(function(i){ return leftUi.picked[i]; }); leftUi.picked = {}; if (!full) all.forEach(function(i){ leftUi.picked[i] = 1; }); drawLeft(); }
     }
     else if (b.closest('#kp-fam-body')) {
       if (d.add) { win.draft.push(String(d.add)); win.q = ''; drawWindow(); }
@@ -29456,13 +29574,14 @@ document.addEventListener('DOMContentLoaded', function(){
     var t = ev.target; if (!t || !t.dataset) return;
     if (t.dataset.kid !== undefined && form.kids[+t.dataset.kid]) { form.kids[+t.dataset.kid][t.dataset.f] = t.value; sync(); }
     else if (t.dataset.keep) form.remember = t.checked;
+    else if (t.dataset.pick) { if (t.checked) leftUi.picked[t.dataset.pick] = 1; else delete leftUi.picked[t.dataset.pick]; drawLeft(); }
     else if (t.id === 'kp-fam-q') el('kp-fam-hits').innerHTML = hits(t.value, form.kids.map(function(k){ return String(k.stuId); }));
     else if (t.id === 'kp-fam-wq') { win.q = t.value; el('kp-fam-whits').innerHTML = hits(win.q, win.draft); }
   });
 
   window.kpFam = { isFamily:isFamily, familyKids:familyKids, kidsOf:kidsOf, paymentsOf:paymentsOf, badge:badge, endCell:endCell, receiptRows:receiptRows, shareLines:shareLines,
     reminders:reminders, refreshReminders:refreshReminders, startEnd:startEnd, reset:reset, picked:picked, cleared:cleared, load:load, collect:collect, apply:apply,
-    open:open, profileHtml:profileHtml, linked:linked, likely:likely };
+    open:open, profileHtml:profileHtml, drawLeft:drawLeft, linked:linked, likely:likely };
 })();
 </script>
 </body>
