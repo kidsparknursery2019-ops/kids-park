@@ -25214,12 +25214,10 @@ document.addEventListener('DOMContentLoaded', function(){
     bytes = Number(bytes || 0);
     return bytes >= 1024 ? Math.round(bytes / 1024) + ' KB' : bytes + ' B';
   }
-  function indicatorState(){
-    try { return sessionStorage.getItem(indicatorStateKey) || 'open'; } catch(_e) { return 'open'; }
-  }
-  function setIndicatorState(state){
-    try { sessionStorage.setItem(indicatorStateKey, state || 'open'); } catch(_e) {}
-  }
+  // KP: المراقبة تبدأ مصغّرة دائماً عند فتح الصفحة، وتُكبَّر عند الطلب فقط
+  var indicatorStateNow = 'minimized';
+  function indicatorState(){ return indicatorStateNow; }
+  function setIndicatorState(state){ indicatorStateNow = state || 'open'; }
   function ensureRestoreTab(){
     var tab = document.getElementById('kp-section-loader-restore');
     if (tab) return tab;
