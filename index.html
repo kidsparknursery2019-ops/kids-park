@@ -4037,6 +4037,14 @@ function cleanupDeletedBuckets() {
   // ونضيف tombstone للتأكيد
 
   deletedStudents = dedupeByKey(deletedStudents, 'id');
+  // same number, but the student on the list was added after that deletion: it is another child
+  deletedStudents = deletedStudents.filter(function(x){
+    const s = students.find(function(y){ return y && normKey(y.id) === normKey(x && x.id); });
+    if (!s) return true;
+    const removed = Date.parse(String(x.deletedAt || '').replace(' ', 'T') + (/Z$/.test(String(x.deletedAt)) ? '' : 'Z')) || 0;
+    const active = Math.max(Date.parse(s.createdAt || '') || 0, Date.parse(s.approvedAt || '') || 0, Date.parse(s.updatedAt || '') || 0);
+    return !(active > removed);
+  });
   const delStudentIds = new Set(deletedStudents.map(function(x){ return normKey(x && x.id); }));
   students = students.filter(function(x){
     if (x && delStudentIds.has(normKey(x.id))) {
@@ -7107,7 +7115,9 @@ async function saveStudent(){
       savedRecord = students[i];
     }
   } else {
-    const safeStudentId = await getSafeNextStudentIdRemoteAware();
+    let safeStudentId;
+    try { safeStudentId = await window.kpNewStudentId(); }
+    catch(_e) { alert('تعذر حجز رقم للطالب، ولم يتم الحفظ. تحقق من الإنترنت ثم حاول مرة أخرى.'); return; }
     savedRecord = {id:safeStudentId,...data,createdAt:new Date().toISOString()};
     students.push(savedRecord);
     nextStuId = getSafeNextStudentId();
@@ -12001,6 +12011,9 @@ function kpAddChangedObjectPaths(updates, section, currentObj, previousHashes) {
     currentHashes[key] = hash;
     if (previousHashes[key] !== hash) updates[section + '/' + kpSavePathKey(key)] = value;
   });
+  // KP 2026-12-27: a student, payment, expense or renewal missing from this screen is never deleted by an automatic save.
+  // The delete buttons remove records themselves. Before this, a reused number in the local deleted list erased the new child.
+  if (/^(students|payments|expenses|renewals)$/.test(section)) return;
   Object.keys(previousHashes).forEach(function(key){
     if (!Object.prototype.hasOwnProperty.call(currentHashes, key)) updates[section + '/' + kpSavePathKey(key)] = null;
   });
@@ -17312,9 +17325,13 @@ document.addEventListener('click', function(e) {
     var undo = row.undoData || {};
     if (folderFromStatus(row.status) === 'accepted' && row.approvedAction === 'new' && undo.createdStudentId != null) {
       var removeId = undo.createdStudentId;
-      students = (Array.isArray(students) ? students : []).filter(function(s){ return String(s && s.id) !== String(removeId); });
-      updates['students/' + safeKey(removeId)] = null;
-      updates['deletedStudents/' + safeKey(removeId)] = null;
+      var made = (Array.isArray(students) ? students : []).find(function(s){ return String(s && s.id) === String(removeId); });
+      // the number may belong to another child today: remove only the file made from this request
+      if (made && (made.name === row.name || (made.formTimestamp && made.formTimestamp === row.timestamp))) {
+        students = students.filter(function(s){ return String(s && s.id) !== String(removeId); });
+        updates['students/' + safeKey(removeId)] = null;
+        updates['deletedStudents/' + safeKey(removeId)] = null;
+      }
     } else if (folderFromStatus(row.status) === 'accepted' && row.approvedAction === 'merge' && undo.previousStudent) {
       var restoreKey = studentKey(undo.previousStudent);
       updates['students/' + restoreKey] = undo.previousStudent;
@@ -22760,7 +22777,10 @@ document.addEventListener('DOMContentLoaded', function(){
       var okConfirm = await window.kpConfirmAsync('Approve registration request', row, 'Do you want to approve this request and add the student to the system?', { okText:'Approve request' });
       if (!okConfirm) return false;
     }
-    var newStudent = buildStudentFromFormRow(row, getSafeNextStudentId());
+    var newId;
+    try { newId = await window.kpNewStudentId(); }
+    catch(_e) { alert('تعذر حجز رقم للطالب، ولم يتم قبول الطلب. تحقق من الإنترنت ثم حاول مرة أخرى.'); return false; }
+    var newStudent = buildStudentFromFormRow(row, newId);
     var now = new Date().toISOString();
     Object.assign(row, { status:'approved', decisionAt:now, rowUpdatedAt:now, approvedAt:now, approvedStudentId:newStudent.id, approvedAction:'new', undoData:{ createdStudentId:newStudent.id } });
     if (!Array.isArray(students)) students = [];
@@ -29585,7 +29605,7 @@ document.addEventListener('DOMContentLoaded', function(){
 })();
 </script>
 
-<!-- KP FIND A MISSING CHILD 2026-12-27: read-only, except the button that returns one record from a backup -->
+<!-- KP FIND A MISSING CHILD 2026-12-27: read-only, except the buttons that return one child after a confirmation -->
 <style id="kp-find-style-20261227">
 .kp-find-bar{display:flex;gap:8px;flex-wrap:wrap}
 .kp-find-bar input{flex:1 1 220px;min-width:0;padding:10px 12px;border:1.5px solid var(--g2);border-radius:9px;font-family:inherit;font-size:15px}
@@ -29682,6 +29702,7 @@ document.addEventListener('DOMContentLoaded', function(){
   function section(title, list){ return list.length ? '<div class="kp-find-h">' + title + ' (' + list.length + ')</div>' + list.slice(0, 300).join('') + (list.length > 300 ? '<div class="kp-find-row">... و ' + (list.length - 300) + ' أخرى، اكتب اسماً أدق</div>' : '') : ''; }
   function open(id){ return '<button type="button" class="btn btn-out btn-sm" data-open="' + esc(id) + '">👁 فتح الملف</button>'; }
   function openReg(r){ return '<button type="button" class="btn btn-out btn-sm" data-reg="' + esc(r.name || r.k) + '">📋 عرض في صفحة الطلبات</button>'; }
+  function again(r){ return r.f === 'accepted' && r.name ? '<button type="button" class="btn btn-g btn-sm" data-rebuild="' + esc(r.k) + '">↩️ إنشاء الملف من الطلب</button> ' : ''; }
   function regText(r){ return 'طلب ' + FOLDERS[r.f] + (regDay(r) ? ' · ' + formatDate(regDay(r)) : ''); }
 
   async function search(){
@@ -29699,7 +29720,7 @@ document.addEventListener('DOMContentLoaded', function(){
         section('⚠️ تغيّر اسم الملف بعد دمج طلب', d.regs.filter(function(r){ return !day && r[OLD] && !sameChild(r[OLD], r.name) && hit([r[OLD]]); }).map(function(r){ return row(esc(r[OLD]), 'دُمج في ملفه طلب «' + esc(r.name) + '» فتغيّر الاسم والبيانات. النسخة السابقة من ملفه محفوظة داخل الطلب.', openReg(r), true); })) +
         section('🗑 سلة المحذوفات', d.deleted.filter(function(s){ return hit([nameOf(s), s.nameEn, s.dad, s.mom], [s.id, s.dph, s.mph, s.dadMob, s.momMob, s.idNo, s.emiratesId, s.passport], s.formTimestamp || s.createdAt || s.approvedAt || ''); }).map(function(s){
           return row(esc(nameOf(s)) + ' <small>#' + esc(s.id) + '</small>', 'حُذف ' + esc(s.deletedAt || '') + (s.deletedBy ? ' بواسطة ' + esc(s.deletedBy) : ''), '<button type="button" class="btn btn-out btn-sm" data-trash="1">فتح سلة المحذوفات</button>'); })) +
-        section('📋 طلبات التسجيل', d.regs.filter(function(r){ return hit([r.name], [r.dadMob, r.momMob, r.emiratesId, r.passport], r.at, r.k); }).map(function(r){ return row(esc(r.name || 'طلب بلا اسم'), regText(r), openReg(r)); })) +
+        section('📋 طلبات التسجيل', d.regs.filter(function(r){ return hit([r.name], [r.dadMob, r.momMob, r.emiratesId, r.passport], r.at, r.k); }).map(function(r){ return row(esc(r.name || 'طلب بلا اسم'), regText(r), (d.students.concat(d.deleted).some(function(s){ return norm(nameOf(s)) === norm(r.name); }) ? '' : again(r)) + openReg(r)); })) +
         section('💻 طلبات محفوظة على هذا الجهاز فقط', d.device.filter(function(r){ return hit([r.name], [r.phone], r.at, r.k); }).map(function(r){ return row(esc(r.name || 'طلب بلا اسم'), 'غير موجود في Firebase' + (regDay(r) ? ' · ' + formatDate(regDay(r)) : '') + (r.phone ? ' · ' + esc(r.phone) : ''), '', true); })) +
         section('✏️ طلبات تعديل البيانات', d.changes.filter(function(r){ return hit([r.studentName, r.name, r.childName], [r.studentId, r.phone]); }).map(function(r){ return row(esc(r.studentName || r.name || r.childName || ''), 'رقم الطالب: ' + esc(r.studentId || '—')); })) +
         section('💰 السندات', d.payments.concat(d.deletedPayments).filter(function(p){ return hit([p.who, p.desc], [p.id]); }).sort(function(a, b){ return String(b.date).localeCompare(String(a.date)); }).map(function(p){
@@ -29730,8 +29751,8 @@ document.addEventListener('DOMContentLoaded', function(){
       d.regs.forEach(function(r){
         if (r.f !== 'accepted') return;
         var s = by[r.approvedStudentId], old = r[OLD];
-        if (r.approvedStudentId && !s && !bin[r.approvedStudentId] && !found(r.name)) gone.push(row(esc(r.name || 'بلا اسم'), regText(r) + ' · كان رقم ملفه #' + esc(r.approvedStudentId) + '، والملف غير موجود الآن', openReg(r), true));
-        else if (s && r.name && !sameChild(r.name, nameOf(s)) && !(s.nameEn && r.nameEn && sameChild(r.nameEn, s.nameEn)) && !found(r.name)) swapped.push(row(esc(r.name), regText(r) + ' · طلبه مسجل على الملف #' + esc(s.id) + '، لكن الملف الآن باسم «' + esc(nameOf(s)) + '»', open(s.id) + ' ' + openReg(r), true));
+        if (r.approvedStudentId && !s && !bin[r.approvedStudentId] && !found(r.name)) gone.push(row(esc(r.name || 'بلا اسم'), regText(r) + ' · كان رقم ملفه #' + esc(r.approvedStudentId) + '، والملف غير موجود الآن', again(r) + openReg(r), true));
+        else if (s && r.name && !sameChild(r.name, nameOf(s)) && !(s.nameEn && r.nameEn && sameChild(r.nameEn, s.nameEn)) && !found(r.name)) swapped.push(row(esc(r.name), regText(r) + ' · طلبه مسجل على الملف #' + esc(s.id) + '، لكن الملف الآن باسم «' + esc(nameOf(s)) + '»', again(r) + open(s.id) + ' ' + openReg(r), true));
         if (old && r.name && !sameChild(old, r.name) && !found(old)) swapped.push(row(esc(old), 'كان له الملف #' + esc(r.approvedStudentId) + '، ثم دُمج فيه طلب «' + esc(r.name) + '» فتغيّر الاسم والبيانات. النسخة السابقة من ملفه محفوظة داخل الطلب.', openReg(r), true));
       });
       d.payments.forEach(function(p){ if (p.stuId) window.kpFam.kidsOf(p).forEach(function(k){ miss(k.stuId, 'سند', k.name || p.who); }); });
@@ -29818,12 +29839,33 @@ document.addEventListener('DOMContentLoaded', function(){
   }
 
   /* ---- return ONE record from the file; nothing existing is ever replaced ---- */
+  // a number that was never used, reserved in Firebase so two devices cannot take the same one
+  async function newStudentId(){
+    var got = await Promise.all(['students.json?shallow=true','deletedStudents.json?shallow=true','tombstones/students.json','students.json'].map(read)), max = 599;
+    function use(v){ var n = parseInt(String(v).replace(/^k_/, ''), 10); if (n > max && n < 1000000) max = n; }
+    Object.keys(got[0] || {}).concat(Object.keys(got[1] || {})).forEach(use);
+    Object.keys(got[2] || {}).forEach(function(k){ use(got[2][k]); });
+    rows(got[3]).concat(Array.isArray(students) ? students : [], Array.isArray(deletedStudents) ? deletedStudents : []).forEach(function(s){ if (s) use(s.id); });
+    (Array.isArray(payments) ? payments : []).forEach(function(p){ if (p && p.stuId) use(p.stuId); });
+    var url = base() + 'counters/lastStudentId.json';
+    for (var a = 0; a < 6; a++) {
+      var r = await fetch(url, { cache:'no-store', headers:{ 'X-Firebase-ETag':'true' } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      var tag = r.headers.get('ETag'), next = Math.max(max, parseInt(await r.json(), 10) || 0) + 1;
+      var w = await fetch(url, { method:'PUT', headers:{ 'Content-Type':'application/json', 'if-match':tag || '*' }, body:JSON.stringify(next) });
+      if (w.ok) return next;
+      if (w.status !== 412) throw new Error('HTTP ' + w.status);
+    }
+    throw new Error('student number');
+  }
+  window.kpNewStudentId = newStudentId;
   async function freeStudentId(want){
-    var d = await load(true), used = {}, max = 599;
-    d.students.concat(d.deleted).forEach(function(s){ used[s.id] = 1; if (+s.id > max) max = +s.id; });
-    Object.keys(d.removed).forEach(function(id){ if (+id > max) max = +id; });
-    if (+want > 0 && !used[want] && await read('students/k_' + want + '/id.json') === null && await read('deletedStudents/k_' + want + '/id.json') === null) return +want;
-    for (var id = max + 1; ; id++) if (await read('students/k_' + id + '/id.json') === null) return id;
+    var d = await load(true), used = {};
+    d.students.concat(d.deleted).forEach(function(s){ used[s.id] = 1; });
+    // a request accepted with the same number may belong to another lost child
+    var shared = d.regs.filter(function(r){ return String(r.approvedStudentId) === String(want); }).length > 1;
+    if (+want > 0 && !used[want] && !shared && await read('students/k_' + want + '/id.json') === null && await read('deletedStudents/k_' + want + '/id.json') === null) return +want;
+    return newStudentId();
   }
   var busy = false;
   async function giveBack(i, btn){
@@ -29836,7 +29878,7 @@ document.addEventListener('DOMContentLoaded', function(){
         if ((await load(true)).students.some(function(s){ return norm(nameOf(s)) === norm(name); })) { alert('يوجد الآن ملف باسم «' + name + '» في النظام، لذلك لم يتم إرجاع نسخة ثانية.'); return; }
         delete rec.deletedAt; delete rec.deletedBy; delete rec.firebaseKey;
         var id = await freeStudentId(rec.id), same = String(id) === String(x.r.id);
-        if (!(await window.kpConfirmAsync(null, null, 'إرجاع ملف «' + name + '» برقم #' + id + '؟\n' + (same ? 'هذا رقمه القديم، فتبقى سنداته المربوطة بهذا الرقم معه.' : 'رقمه القديم #' + x.r.id + ' مستخدم لطفل آخر، لذلك سيأخذ رقماً جديداً. راجع سنداته واربطها به.') + '\nلن يتغير أي ملف آخر.'))) return;
+        if (!(await window.kpConfirmAsync(null, null, 'إرجاع ملف «' + name + '» برقم #' + id + '؟\n' + (same ? 'هذا رقمه القديم، فتبقى سنداته المربوطة بهذا الرقم معه.' : 'رقمه القديم #' + x.r.id + ' استُخدم لطفل آخر، لذلك سيأخذ رقماً جديداً. راجع سنداته واربطها به.') + '\nلن يتغير أي ملف آخر.'))) return;
         rec.id = id; rec.restoredFromBackupAt = new Date().toISOString();
         students.push(rec);
         var ok = false;
@@ -29862,6 +29904,48 @@ document.addEventListener('DOMContentLoaded', function(){
     finally { busy = false; btn.disabled = false; }
   }
 
+  /* ---- build the file again from the accepted request, which still holds the data and the scans ---- */
+  function wordsIn(name, text){ var a = norm(name).split(' ').filter(Boolean), b = norm(text).split(' '); return a.length > 1 && a.every(function(w){ return b.indexOf(w) >= 0; }); }
+  async function rebuild(key, btn){
+    if (busy) return;
+    busy = true; btn.disabled = true;
+    var name = '';
+    try {
+      var d = await load(true), reg = d.regs.find(function(r){ return r.f === 'accepted' && r.k === key; }), path = 'registrationRequests/accepted/' + encodeURIComponent(key);
+      if (!reg) throw new Error('request');
+      name = reg.name;
+      if (d.students.some(function(s){ return norm(nameOf(s)) === norm(name); })) { alert('يوجد الآن ملف باسم «' + name + '» في النظام.'); return; }
+      var raw = await read(path + '.json'); if (!raw) throw new Error('request');
+      var row1 = normalizeParentRegistrationRow(raw, key), old = raw.approvedStudentId;
+      name = row1.name || name;
+      if (!CLASSES[row1.cls]) { var cls = await window.kpChooseRegistrationClass(row1); if (!cls) return; row1.cls = cls; }
+      // receipts with the child's full name: those on the lost number, and those not linked to anyone
+      var mine = (Array.isArray(payments) ? payments : []).filter(function(p){ return p && !window.kpFam.isFamily(p) && wordsIn(name, p.who) && (!p.stuId || String(p.stuId) === String(old)); });
+      if (!(await window.kpConfirmAsync(null, null, 'إنشاء ملف «' + name + '» من جديد من طلب التسجيل؟\nالفصل: ' + row1.cls + '\nسيأخذ رقماً جديداً لم يُستخدم من قبل، وترجع البيانات والمستندات كما كانت في الطلب.' + (mine.length ? '\nوسيُربط به ' + mine.length + ' سند باسمه.' : '\nلا توجد سندات باسمه الكامل لربطها.') + '\nأي تعديل على الملف بعد القبول لا يوجد في الطلب.'))) return;
+      var id = await newStudentId(), rec = buildStudentFromFormRow(row1, id), now = new Date().toISOString();
+      Object.keys(rec).forEach(function(k){ if (rec[k] === undefined) delete rec[k]; });
+      rec.approvedAt = raw.approvedAt || rec.approvedAt; rec.createdAt = now; rec.restoredFromRequestAt = now;
+      students.push(rec);
+      var ok = false;
+      try { ok = await saveRecordRemoteAware({ type:'students', activeArrayName:'students', record:rec, keyField:'id', label:'الطالب' }) !== false && String(await read('students/k_' + id + '/id.json')) === String(id); } catch(e) { console.warn('[KP find]', e); }
+      if (!ok) { students = students.filter(function(s){ return String(s.id) !== String(id); }); throw new Error('student not saved'); }
+      var failed = [], linked = 0, res = await fetch(base() + path + '.json', { method:'PATCH', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ approvedStudentId:id, approvedAction:'new', undoData:{ createdStudentId:id }, rowUpdatedAt:now }) }).catch(function(){ return {}; });
+      if (!res.ok) failed.push('ربط الطلب بالملف');
+      for (var i = 0; i < mine.length; i++) {
+        var p = payments.find(function(x){ return String(x.id) === String(mine[i].id); }), was = p && p.stuId; if (!p) continue;
+        p.stuId = id; ok = false;
+        try { ok = await saveRecordRemoteAware({ type:'payments', activeArrayName:'payments', record:p, keyField:'id', label:'السند' }) !== false; } catch(_e) {}
+        if (ok) linked++; else { p.stuId = was; failed.push('السند #' + p.id); }
+      }
+      reg.approvedStudentId = id;
+      try { persistCoreDataToLocalStorage(); resetPaymentMatchCache(); renderStudents(); renderDash(); window.kpFam.refreshReminders(); } catch(_e) {}
+      btn.closest('.kp-find-row').classList.remove('bad');
+      btn.replaceWith(document.createTextNode('✅ رجع الملف برقم #' + id + (linked ? ' ومعه ' + linked + ' سند' : '')));
+      if (failed.length) alert('رجع الملف، لكن لم يتم حفظ: ' + failed.join('، '));
+    } catch(e) { console.warn('[KP find]', e); alert('لم يتم إنشاء ملف «' + name + '». تحقق من الإنترنت ثم حاول مرة أخرى.'); }
+    finally { busy = false; btn.disabled = false; }
+  }
+
   function show(){
     if (!el('mo-find')) {
       var o = document.createElement('div'); o.className = 'ov'; o.id = 'mo-find';
@@ -29876,6 +29960,7 @@ document.addEventListener('DOMContentLoaded', function(){
         else if (x.file) el('kp-find-f').click();
         else if (x.keep) keep(+x.keep);
         else if (x.back) giveBack(+x.back, b);
+        else if (x.rebuild) rebuild(x.rebuild, b);
         else if (x.open) { closeAll(); viewStudentProfile((students.find(function(s){ return String(s.id) === x.open; }) || {}).id); }
         else if (x.active) { var real = students.find(function(s){ return String(s.id) === x.active; }); if (real) setStudentOperationalStatus(real.id, 'active').then(function(){ if (isActiveStudent(real)) b.replaceWith(document.createTextNode('✅ رجع إلى الموجودين')); }); }
         else if (x.trash) { closeAll(); go('otherdeleted'); }
