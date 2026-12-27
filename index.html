@@ -6984,6 +6984,7 @@ function editStudent(id){
   setVal('ns-passport', s.passport || '');
   setVal('ns-gen',     s.gen);
   setVal('ns-nat',     s.nat);
+  (function(){ var sel = document.getElementById('ns-cls'), v = String(s.cls || ''); if (sel && v && !Array.prototype.some.call(sel.options || [], function(o){ return o.value === v; })) sel.add(new Option(v, v)); })();
   setVal('ns-cls',     s.cls || Object.keys(CLASSES)[0]);
   setVal('ns-student-status', getStudentOperationalStatus(s));
   setVal('ns-bpl',     s.bpl);
@@ -25512,6 +25513,7 @@ document.addEventListener('DOMContentLoaded', function(){
 
     window.kpSetFinancialTab = function(tab){
       tab = tab || 'report';
+      window.kpFinanceTab = tab;
       ['report','payments','expenses'].forEach(function(name){
         var panel = byId('kp-fin-' + name + '-panel');
         if (panel) panel.classList.toggle('on', name === tab);
@@ -25713,7 +25715,7 @@ document.addEventListener('DOMContentLoaded', function(){
     if (page === 'students') runOriginal('renderStudents');
     else if (page === 'finreport') {
       if (typeof window.kpSetFinancialTab === 'function') {
-        try { window.kpSetFinancialTab('report'); } catch(_e) {}
+        try { window.kpSetFinancialTab(window.kpFinanceTab || 'report'); } catch(_e) {}
       } else {
         runOriginal('renderFinReport');
       }
@@ -26088,7 +26090,7 @@ document.addEventListener('DOMContentLoaded', function(){
     if (page === 'students') call('renderStudents');
     else if (page === 'att') { call('renderAtt'); }
     else if (page === 'finreport') {
-      if (typeof window.kpSetFinancialTab === 'function') { try { window.kpSetFinancialTab('report'); } catch(_e) {} }
+      if (typeof window.kpSetFinancialTab === 'function') { try { window.kpSetFinancialTab(window.kpFinanceTab || 'report'); } catch(_e) {} }
       call('renderFinReport'); call('renderPayments'); call('renderExpenses'); call('renderReceipts');
     } else if (page === 'renewals') call('renderRenewals');
     else if (page === 'forms') call('renderFormRequests');
@@ -28831,6 +28833,181 @@ document.addEventListener('DOMContentLoaded', function(){
     };
     try { printStudentFullFile = window.printStudentFullFile; } catch(_e) {}
   }
+})();
+</script>
+<style id="kp-fit-tables-style-20261227">
+/* KP FIT TABLES 2026-12-27: tables always fit the page width.
+   Wide screens: text wraps inside the columns. Narrow screens: each row becomes a small card. */
+:is(#_kp,.pg) table.kp-fit.kp-fit{width:100%!important;min-width:0!important;max-width:100%!important;table-layout:fixed!important}
+:is(#_kp,.pg) table.kp-fit.kp-fit :is(th,td){min-width:0!important;white-space:normal!important;overflow-wrap:anywhere;line-height:1.45}
+:is(#_kp,.pg) table.kp-fit.kp-fit th{overflow-wrap:break-word}
+:is(#_kp,.pg) table.kp-fit.kp-fit td[dir="ltr"]{text-align:right}
+:is(#_kp,.pg) table.kp-fit:not(.kp-cards) tbody td{display:table-cell!important}
+:is(#_kp,.pg) table.kp-fit.kp-fit :is(.b,.btn){overflow-wrap:normal;word-break:normal}
+:is(#_kp,.pg) table.kp-fit.kp-tight .b{border-radius:12px}
+:is(#_kp,.pg) table.kp-fit.kp-fit .nat-with-flag{white-space:normal!important;flex-wrap:wrap;gap:3px!important}
+:is(#_kp,.pg) table.kp-fit.kp-fit .btn{margin:2px}
+:is(#_kp,.pg) .kp-fit-box{overflow-x:hidden!important;scrollbar-gutter:auto!important}
+/* many columns: tighter text */
+:is(#_kp,.pg) table.kp-fit.kp-tight :is(th,td){padding:7px 4px!important;font-size:11.5px!important;overflow-wrap:anywhere}
+:is(#_kp,.pg) table.kp-fit.kp-tight th{font-size:11px!important;overflow-wrap:break-word;vertical-align:bottom}
+:is(#_kp,.pg) table.kp-fit.kp-tight td *{font-size:11px!important}
+:is(#_kp,.pg) table.kp-fit.kp-tight .b{padding:2px 6px!important}
+:is(#_kp,.pg) table.kp-fit.kp-tight .btn{padding:4px 6px!important;min-height:0!important}
+/* cards */
+:is(#_kp,.pg) table.kp-fit.kp-cards,:is(#_kp,.pg) table.kp-fit.kp-cards tbody{display:block!important;width:100%!important}
+:is(#_kp,.pg) table.kp-fit.kp-cards thead{display:block!important;width:100%!important;position:static!important}
+:is(#_kp,.pg) table.kp-fit.kp-cards thead tr{display:flex!important;flex-wrap:wrap;gap:6px;padding:4px 0 10px}
+:is(#_kp,.pg) table.kp-fit.kp-cards thead th{display:none!important}
+:is(#_kp,.pg) table.kp-fit.kp-cards thead th.sortable{display:block!important;width:auto!important;position:static!important;border:1px solid var(--border)!important;border-radius:999px!important;padding:5px 10px!important;font-size:11.5px!important;cursor:pointer}
+:is(#_kp,.pg) table.kp-fit.kp-cards tbody tr{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px 12px;border:1.5px solid var(--border);border-radius:14px;padding:12px;margin:0 0 10px;background:#fff;height:auto!important;content-visibility:auto;contain-intrinsic-size:auto 240px}
+:is(#_kp,.pg) table.kp-fit.kp-cards tbody td{display:block!important;width:auto!important;height:auto!important;border:0!important;padding:0!important;background:none!important;font-size:13px!important;overflow-wrap:anywhere}
+:is(#_kp,.pg) table.kp-fit.kp-cards tbody td::before{display:block;font-size:11px;font-weight:800;color:var(--muted);direction:rtl;text-align:right;line-height:1.5}
+:is(#_kp,.pg) table.kp-fit.kp-cards tbody td[colspan]{grid-column:1/-1}
+</style>
+<script id="kp-fit-tables-20261227">
+(function(){
+  'use strict';
+  var timer = null;
+  function tables(){
+    return Array.prototype.filter.call(document.querySelectorAll('.pg table'), function(t){
+      return t.offsetParent && !t.classList.contains('kp-eval-table') && t.tHead && t.tHead.rows.length === 1 && t.tBodies[0];
+    });
+  }
+  function boxOf(t){
+    var b = t.parentElement;
+    while (b && !b.classList.contains('pg') && !b.classList.contains('card') && !/auto|scroll|hidden/.test(getComputedStyle(b).overflowX)) b = b.parentElement;
+    return b || t.parentElement;
+  }
+  function inner(b){ var s = getComputedStyle(b); return b.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }
+  /* everything is decided per COLUMN from a few sample rows, so thousands of rows cost nothing extra */
+  var sheet = null, rules = {}, nextId = 0;
+  function text(v){ return '"' + v.replace(/[\\"]/g, '\\$&').replace(/\s+/g, ' ') + '"'; }
+  function longest(s, cap){ return Math.min(cap, s.split(/[\s\/@._-]+/).reduce(function(m, x){ return Math.max(m, x.length); }, 0)); }
+  function describe(t){
+    var heads = Array.prototype.slice.call(t.tHead.rows[0].cells);
+    var rows = Array.prototype.filter.call(Array.prototype.slice.call(t.tBodies[0].rows, 0, 40), function(r){ return r.cells.length === heads.length; });
+    return heads.map(function(th, i){
+      var c = { h: th.textContent.trim(), set: parseInt(th.style.width, 10) || 0, act:false, num: rows.length > 0, pad:0, word:0, len:0, btn:0 };
+      rows.forEach(function(r){
+        var td = r.cells[i], s = td.textContent.trim(), b = td.querySelectorAll('button');
+        if (b.length > 1) c.act = true;
+        b.forEach(function(x){ c.btn = Math.max(c.btn, x.textContent.trim().length); });
+        if (td.querySelector('.b')) c.pad = 1;
+        if (b.length || s.length > 14 || !/^[\d\s\/.,+:#—-]*( ?د\.إ)?$/.test(s)) c.num = false;
+        if (!b.length) { c.word = Math.max(c.word, longest(s, 11)); c.len += s.length / rows.length; if (s.length <= 14) c.full = Math.max(c.full || 0, s.length); }
+      });
+      if (c.num) c.word = c.full || 1;
+      return c;
+    });
+  }
+  // widths in px that fill exactly w, or null when even the narrowest columns do not fit
+  function widths(cols, w, font, pad){
+    var min = [], want = [], sumMin = 0, sumWant = 0;
+    cols.forEach(function(c, i){
+      var ch = font * .57, m = Math.max(c.word * ch + (c.pad ? 19 : 0), longest(c.h, 14) * (font - .5) * .6, c.btn ? c.btn * ch + 20 : 0) + pad + 2;
+      var x = Math.max(m, c.act ? (c.btn * ch + 24) * 2 + pad : Math.min(c.len * ch * (c.num ? 1 : .75), 260) + pad);
+      if (c.set > 30) { m = Math.min(m, c.set); x = Math.max(m, c.set); }
+      min[i] = m; want[i] = x; sumMin += m; sumWant += x;
+    });
+    if (sumMin > w) return null;
+    var extra = w - sumMin, need = sumWant - sumMin;
+    return min.map(function(m, i){ return need > 0 ? m + (want[i] - m) * extra / need : m * w / sumMin; });
+  }
+  function write(id, mode, cols, size, w){
+    var base = ':is(#_kp,.pg) table.kp-fit.kp-fit[data-kp-fit="' + id + '"] ', s = base + 'tbody td:not([colspan])', out = '';
+    cols.forEach(function(c, i){
+      var n = s + ':nth-child(' + (i + 1) + ')';
+      if (mode === 'kp-cards') out += c.act ? n + '{grid-column:1/-1;border-top:1px dashed var(--border)!important;padding-top:8px!important}' : c.h ? n + '::before{content:' + text(c.h) + '}' : '';
+      else {
+        out += base + 'thead th:nth-child(' + (i + 1) + '){width:' + (size[i] / w * 100).toFixed(2) + '%!important}';
+        if (c.num) out += n + '{white-space:nowrap!important;overflow-wrap:normal!important}';
+      }
+    });
+    if (rules[id] !== out) { rules[id] = out; changed = true; }
+  }
+  /* long lists: draw 200 rows, and more by themselves while scrolling. All rows stay in the page and in the data. */
+  var STEP = 200, limits = {}, changed = false;
+  function idOf(t){ var id = t.getAttribute('data-kp-fit'); if (!id) { id = String(++nextId); t.setAttribute('data-kp-fit', id); } if (!limits[id]) { limits[id] = STEP; changed = true; } return id; }
+  function flush(){
+    if (!changed) return; changed = false;
+    if (!sheet) { sheet = document.createElement('style'); sheet.id = 'kp-fit-columns'; document.head.appendChild(sheet); }
+    sheet.textContent = Object.keys(limits).map(function(k){ return (rules[k] || '') + '\n@media screen{:is(#_kp,.pg) table.kp-fit.kp-fit[data-kp-fit="' + k + '"] tbody tr:nth-child(n+' + (limits[k] + 1) + '){display:none!important}}'; }).join('\n');
+  }
+  function more(){
+    tables().forEach(function(t){
+      var id = idOf(t), n = t.tBodies[0].rows.length; if (n <= limits[id]) return;
+      var b = boxOf(t), scrolls = b.scrollHeight > b.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(b).overflowY) && !b.classList.contains('main');
+      if (scrolls ? b.scrollTop + b.clientHeight > b.scrollHeight - 900 : t.getBoundingClientRect().bottom < window.innerHeight + 900) { limits[id] += STEP; changed = true; }
+    });
+    flush();
+  }
+  function fit(t){
+    var box = boxOf(t), w = inner(t.parentElement === box ? box : t.parentElement);
+    if (w < 40) return;
+    if ((box.classList.contains('tw') || box.style.overflowX || box.style.overflow) && !box.classList.contains('kp-fit-box')) box.classList.add('kp-fit-box');
+    var cols = describe(t), mode = '', size = widths(cols, w, 13.5, 24);
+    if (!size) { mode = 'kp-tight'; size = widths(cols, w, 11.5, 8); }
+    if (!size) mode = 'kp-cards';
+    var id = idOf(t);
+    write(id, mode, cols, size, w);
+    ['kp-tight','kp-cards'].forEach(function(c){ if (t.classList.contains(c) !== (c === mode)) t.classList.toggle(c, c === mode); });
+    if (!t.classList.contains('kp-fit')) t.classList.add('kp-fit');
+  }
+  /* a table that still cannot fit (the evaluation form) gets a scroll bar that stays on screen */
+  var bar = null, barBox = null, lock = false;
+  function wideBox(){
+    var found = null, vh = window.innerHeight;
+    document.querySelectorAll('.pg table').forEach(function(t){
+      if (found || !t.offsetParent) return;
+      var b = boxOf(t); if (b.classList.contains('card') || b.classList.contains('pg') || b.classList.contains('kp-fit-box') || b.scrollWidth <= b.clientWidth + 2) return;
+      var r = b.getBoundingClientRect();
+      if (r.top < vh - 90 && r.bottom > vh - 4) found = b; // its own bar is below the screen
+    });
+    return found;
+  }
+  function floatBar(){
+    var b = wideBox();
+    if (!b) { if (bar) bar.style.display = 'none'; barBox = null; return; }
+    if (!bar) {
+      bar = document.createElement('div'); bar.id = 'kp-float-scroll'; bar.appendChild(document.createElement('div'));
+      bar.style.cssText = 'position:fixed;bottom:0;z-index:9000;overflow-x:scroll;overflow-y:hidden;height:20px;background:#eef8f2;border-top:1px solid #b7e4c7';
+      bar.firstChild.style.height = '1px'; document.body.appendChild(bar);
+      bar.addEventListener('scroll', function(){ if (lock || !barBox) return; lock = true; barBox.scrollLeft = bar.scrollLeft; requestAnimationFrame(function(){ lock = false; }); });
+    }
+    var r = b.getBoundingClientRect();
+    bar.style.direction = getComputedStyle(b).direction; bar.style.left = r.left + 'px'; bar.style.width = r.width + 'px'; bar.style.display = 'block';
+    bar.firstChild.style.width = b.scrollWidth + 'px';
+    if (barBox !== b) { barBox = b; if (!b.__kpBar) { b.__kpBar = 1; b.addEventListener('scroll', function(){ if (lock || barBox !== b) return; lock = true; bar.scrollLeft = b.scrollLeft; requestAnimationFrame(function(){ lock = false; }); }); } }
+    lock = true; bar.scrollLeft = b.scrollLeft; requestAnimationFrame(function(){ lock = false; });
+  }
+  function run(){
+    timer = null;
+    // hidden tables get their limit too, so opening them is quick
+    document.querySelectorAll('.pg table').forEach(function(t){
+      if (t.offsetParent || t.classList.contains('kp-eval-table') || !t.tHead || t.tHead.rows.length > 1 || !t.tBodies[0]) return;
+      var id = idOf(t); if (limits[id] !== STEP) { limits[id] = STEP; changed = true; }
+      if (!t.classList.contains('kp-fit')) t.classList.add('kp-fit');
+    });
+    flush();
+    tables().forEach(function(t){ try { fit(t); } catch(e) { console.warn('[KP fit]', e && e.message); } });
+    flush(); more();
+    if (watch) watch.takeRecords(); // our own changes are not news
+    floatBar();
+  }
+  var watch = null;
+  function soon(ms){ if (!timer) timer = setTimeout(run, ms || 60); }
+  window.kpFitTables = run;
+  function start(){
+    var main = document.querySelector('.main') || document.body, raf = 0;
+    watch = new MutationObserver(function(){ soon(60); });
+    watch.observe(main, { childList:true, subtree:true, attributes:true, attributeFilter:['class','style'] });
+    window.addEventListener('resize', function(){ soon(120); });
+    window.addEventListener('orientationchange', function(){ soon(250); });
+    document.addEventListener('scroll', function(){ if (!raf) raf = requestAnimationFrame(function(){ raf = 0; more(); if (watch) watch.takeRecords(); floatBar(); }); }, true);
+    soon(200);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
 </script>
 </body>
