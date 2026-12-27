@@ -29396,6 +29396,49 @@ document.addEventListener('DOMContentLoaded', function(){
   setInterval(draw,700);
 })();
 </script>
+<script id="kp-duplicates">
+(function(){
+  // KP: فحص السجلات المكررة (للعرض فقط، لا يحذف ولا يعدّل شيئاً)
+  var norm=function(v){return String(v==null?'':v).replace(/[\u064B-\u065F]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim().toLowerCase()};
+  var digits=function(v){return String(v||'').replace(/\D/g,'')};
+  var num=function(v){var n=parseFloat(v);return isNaN(n)?'':n};
+  var all=function(){var a=[].slice.call(arguments);return a.every(function(x){return x!==''&&x!=null})?a.join('|'):''};
+  var TABS={
+    students:{label:'الطلاب',get:function(){return students},cols:[['id','الرقم'],['name','الاسم'],['dob','الميلاد'],['cls','الفصل']],
+      rules:[['نفس الاسم',function(r){return norm(r.name)}],['نفس رقم الهوية',function(r){var d=digits(r.emiratesId||r.idNo);return d.length>9?d:''}]]},
+    payments:{label:'الدفعات',get:function(){return payments},cols:[['id','الرقم'],['date','التاريخ'],['who','الاسم'],['amt','المبلغ'],['desc','البيان']],
+      rules:[['نفس الاسم والمبلغ والتاريخ والبيان',function(r){return all(norm(r.who||r.name),num(r.amt),norm(r.date),norm(r.desc))}],['نفس رقم السجل',function(r){return norm(r.id)}]]},
+    expenses:{label:'المصاريف',get:function(){return expenses},cols:[['id','الرقم'],['exp_date','التاريخ'],['amt','المبلغ'],['desc','البيان']],
+      rules:[['نفس التاريخ والمبلغ والبيان',function(r){return all(norm(r.exp_date||r.date),num(r.amt),norm(r.desc))}],['نفس رقم السجل',function(r){return norm(r.id)}]]},
+    renewals:{label:'التجديدات',get:function(){return renewals},cols:[['id','الرقم'],['name','الاسم'],['date','التاريخ']],
+      rules:[['نفس الاسم والتاريخ',function(r){return all(norm(r.name),norm(r.date))}]]}
+  };
+  var esc=function(v){return String(v==null?'':v).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+  var cur='students', box;
+  function show(tab){
+    cur=tab;var t=TABS[tab],list=[];try{list=(t.get()||[]).filter(Boolean)}catch(e){}
+    var html='',total=0;
+    t.rules.forEach(function(rule){
+      var g={};list.forEach(function(r){var k=rule[1](r);if(k)(g[k]=g[k]||[]).push(r)});
+      Object.keys(g).filter(function(k){return g[k].length>1}).forEach(function(k){total++;
+        html+='<h4 style="margin:14px 0 4px">'+rule[0]+' ('+g[k].length+')</h4><table style="width:100%;border-collapse:collapse"><tr>'+t.cols.map(function(c){return '<th style="border:1px solid #ddd;padding:5px">'+c[1]+'</th>'}).join('')+'</tr>'+
+          g[k].map(function(r){return '<tr>'+t.cols.map(function(c){return '<td style="border:1px solid #ddd;padding:5px">'+esc(r[c[0]]||(c[0]==='exp_date'?r.date:''))+'</td>'}).join('')+'</tr>'}).join('')+'</table>'})
+    });
+    box.querySelector('#kp-dup-body').innerHTML='<p>تم فحص '+list.length+' سجل، ووجدنا <b>'+total+'</b> مجموعة محتملة التكرار. راجعها قبل أي حذف.</p>'+(list.length?html:'<p>البيانات لم تُحمّل بعد. انتظر قليلاً ثم اضغط التبويب مرة أخرى.</p>');
+  }
+  function open(){
+    if(!box){box=document.createElement('div');box.setAttribute('dir','rtl');box.style.cssText='position:fixed;inset:0;z-index:100000;background:#fff;color:#222;overflow:auto;padding:20px';
+      box.innerHTML='<button data-close style="float:left;padding:8px 16px">✖ إغلاق</button><h2>🔍 فحص السجلات المكررة</h2><div>'+Object.keys(TABS).map(function(k){return '<button data-kpdup="'+k+'" style="margin:4px;padding:8px 18px">'+TABS[k].label+'</button>'}).join('')+'</div><div id="kp-dup-body"></div>';
+      box.onclick=function(e){var b=e.target;if(b.hasAttribute('data-close'))box.style.display='none';else if(b.getAttribute('data-kpdup'))show(b.getAttribute('data-kpdup'))};document.body.appendChild(box)}
+    box.style.display='block';show(cur);
+    if(window.kpLoadSectionsForPage)Promise.resolve(window.kpLoadSectionsForPage('dash')).then(function(){show(cur)}).catch(function(){});
+  }
+  var btn=document.createElement('button');btn.id='kp-dup-btn';btn.textContent='🔍 فحص التكرار';
+  btn.style.cssText='position:fixed;bottom:14px;right:14px;z-index:9999;padding:10px 16px;border:0;border-radius:20px;background:#2e8b57;color:#fff;font-weight:800;cursor:pointer;display:none';
+  btn.onclick=open;document.body.appendChild(btn);
+  setInterval(function(){var ok=false;try{ok=!!currentUser&&currentUser.role==='admin'}catch(e){}btn.style.display=ok?'block':'none';if(!ok&&box)box.style.display='none'},800);
+})();
+</script>
 </body>
 
 </html>
