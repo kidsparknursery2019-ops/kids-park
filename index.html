@@ -1909,6 +1909,7 @@ body.kp-evaluator #pg-eval{display:block!important}
   .kp-eval-cards.kp-eval-mobile-only{display:flex!important}
 }
 </style>
+<style id="kp-hide-old-chart">#finance-chart,#finance-chart-summary,.ct:has(> #finance-chart-title){display:none!important}</style>
 </head>
 <body class="kp-booting">
 
@@ -2054,6 +2055,7 @@ body.kp-evaluator #pg-eval{display:block!important}
             </div>
           </div>
           <div id="finance-chart-summary" style="display:flex;justify-content:space-around;padding:8px;margin:8px 0;background:linear-gradient(135deg,#f0f9f4,#e8f5e9);border-radius:10px;font-size:13px;font-weight:700;flex-wrap:wrap;gap:8px">—</div>
+          <div id="kp-stable-chart" dir="rtl"><div style="text-align:center;padding:36px;font-weight:900;color:#888">جاري التحميل...</div></div>
           <div id="finance-chart" style="padding:12px 4px"></div>
         </div>
       </div>
@@ -29385,11 +29387,11 @@ document.addEventListener('DOMContentLoaded', function(){
     var max=Math.max.apply(null,inc.concat(out,[1])),I=inc.reduce(function(a,b){return a+b},0),O=out.reduce(function(a,b){return a+b},0),W=1200,H=420,base=350,s='';
     for(var g=0;g<=5;g++){var gy=base-g*60;s+='<line x1="60" x2="1190" y1="'+gy+'" y2="'+gy+'" stroke="#e5e7eb"/><text x="50" y="'+(gy+4)+'" text-anchor="end" font-size="13" fill="#777" direction="ltr">'+Math.round(max*g/5/1000)+'K</text>'}
     M.forEach(function(name,i){var cx=106+i*94; // يناير على اليسار
-      [[inc[i],cx-33,'#27ae60'],[out[i],cx+3,'#e98a1c']].forEach(function(b){var h=b[0]/max*300;if(b[0]<=0)return;s+='<rect x="'+b[1]+'" y="'+(base-h)+'" width="30" height="'+h+'" rx="5" fill="'+b[2]+'"/><text x="'+(b[1]+15)+'" y="'+(base-h-7)+'" text-anchor="middle" font-size="12" font-weight="bold" fill="'+b[2]+'" direction="ltr">'+k(b[0])+'</text>'});
+      [[inc[i],cx-33,'url(#kpG)','#1e874b'],[out[i],cx+3,'url(#kpO)','#d46a00']].forEach(function(b){var h=b[0]/max*300;if(b[0]<=0)return;s+='<rect x="'+b[1]+'" y="'+(base-h)+'" width="30" height="'+h+'" rx="5" fill="'+b[2]+'"/><text x="'+(b[1]+15)+'" y="'+(base-h-7)+'" text-anchor="middle" font-size="12" font-weight="bold" fill="'+b[3]+'" direction="ltr">'+k(b[0])+'</text>'});
       var n=inc[i]-out[i];s+='<text x="'+cx+'" y="382" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e6b45">'+name+'</text><text x="'+cx+'" y="406" text-anchor="middle" font-size="13" font-weight="bold" fill="'+(n<0?'#e74c3c':'#27ae60')+'" direction="ltr">'+(n>0?'+':'')+Math.round(n/1000)+'K</text>'});
-    box.innerHTML='<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-weight:900"><span>📊 الإيرادات والمصروفات الشهرية - سنة '+y+' <small style="font-weight:400;color:#999">نسخة 2</small></span><span><span style="color:#27ae60">■ إيرادات</span> <span style="color:#e98a1c">■ مصروفات</span></span></div>'+
+    box.innerHTML='<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-weight:900"><span>📊 الإيرادات والمصروفات الشهرية - سنة '+y+'</span><span><span style="color:#27ae60">■ إيرادات</span> <span style="color:#e98a1c">■ مصروفات</span></span></div>'+
       '<div style="display:flex;justify-content:space-around;flex-wrap:wrap;padding:8px;margin:8px 0;background:#eef8f2;border-radius:8px;font-weight:700;color:#222"><span>💰 الإيرادات: '+money(I)+'</span><span>🧾 المصروفات: '+money(O)+'</span><span>📈 الصافي: '+money(I-O)+'</span></div>'+
-      '<div style="overflow-x:auto"><svg viewBox="0 0 '+W+' '+H+'" style="width:100%;min-width:720px;background:#fff;border-radius:8px" xmlns="http://www.w3.org/2000/svg">'+s+'</svg></div>';
+      '<div style="overflow-x:auto"><svg viewBox="0 0 '+W+' '+H+'" style="width:100%;min-width:720px;background:#fff;border-radius:8px" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="kpG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2ecc71"/><stop offset="1" stop-color="#27ae60"/></linearGradient><linearGradient id="kpO" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f39c12"/><stop offset="1" stop-color="#e67e22"/></linearGradient></defs>'+s+'</svg></div>';
   }
   setInterval(draw,700);
 })();
