@@ -29568,6 +29568,36 @@ header button,.hdr button,.topbar button{background:#eef3f1!important;border:1px
   };
 })();
 </script>
+<script id="kp-class-popup">
+(function(){
+  // KP: عند إضافة طالب جديد يُختار الفصل في نافذة منفصلة ثم يُحفظ
+  var asking=false, origSave=window.saveStudent, origOpen=window.openAddStudent;
+  var field=function(){var s=document.getElementById('ns-cls');return s&&s.closest('.fl')};
+  window.openAddStudent=function(){var r=origOpen.apply(this,arguments);var f=field();if(f)f.style.display='none';return r};
+  window.saveStudent=async function(){
+    var f=field();
+    if(editingStuId){return origSave.apply(this,arguments)}
+    var nameEl=document.getElementById('ns-name');
+    if(nameEl&&!nameEl.value.trim()){alert('اسم الطالب مطلوب');return}
+    if(asking)return;asking=true;
+    try{
+      var choosing=window.kpChooseRegistrationClass({name:nameEl?nameEl.value.trim():''});
+      // نفس نافذة قبول الطلبات، بنص مناسب للطالب الجديد
+      [].forEach.call(document.querySelectorAll('button,p,div'),function(el){if(el.children.length)return;var t=el.textContent.trim();
+        if(t==='متابعة القبول')el.textContent='حفظ الطالب';else if(t.indexOf('قبل قبول الطلب')>-1)el.textContent='اختاري الفصل ثم احفظي الطالب.'});
+      var cls=await choosing;
+      if(!cls)return; // إلغاء: لا يُحفظ شيء
+      var s=document.getElementById('ns-cls');
+      if(![].some.call(s.options,function(o){return o.value===cls}))s.add(new Option(cls,cls));
+      s.value=cls;
+      return await origSave.apply(this,arguments);
+    }finally{asking=false}
+  };
+  // عند تعديل طالب يبقى حقل الفصل ظاهراً
+  var origEdit=window.openEditStudent||window.editStudent, key=window.openEditStudent?'openEditStudent':'editStudent';
+  if(origEdit)window[key]=function(){var f=field();if(f)f.style.display='';return origEdit.apply(this,arguments)};
+})();
+</script>
 </body>
 
 </html>
